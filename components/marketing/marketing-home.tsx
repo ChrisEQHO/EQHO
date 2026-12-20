@@ -152,7 +152,7 @@ export function MarketingHome() {
       <section className="border-t border-white/5">
         <div className="mx-auto w-full max-w-4xl px-4 py-20 text-center sm:px-6">
           <h2 className="text-balance text-3xl font-bold tracking-tight sm:text-4xl">
-            See EQHO Player in action
+            See EQHO Player® in action
           </h2>
           <p className="mx-auto mt-4 max-w-xl text-pretty text-lg leading-relaxed text-[#94a3b8]">
             Try a ready-made training session and explore the controls for yourself.

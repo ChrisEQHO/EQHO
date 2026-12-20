@@ -58,9 +58,14 @@ export function SiteFooter() {
         </div>
 
         <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-white/10 pt-6 sm:flex-row sm:items-center">
-          <p className="text-xs text-[#7c8596]">
-            {`\u00A9 ${year} ${LEGAL.operatorName}. All rights reserved.`}
-          </p>
+          <div className="max-w-2xl space-y-2">
+            <p className="text-xs text-[#7c8596]">
+              {`\u00A9 ${year} ${LEGAL.operatorName}. All rights reserved.`}
+            </p>
+            <p className="text-xs leading-relaxed text-[#94a3b8]">
+              {LEGAL.trademarkNotice}
+            </p>
+          </div>
           <p className="text-xs text-[#7c8596]">Made for coaches.</p>
         </div>
       </div>
