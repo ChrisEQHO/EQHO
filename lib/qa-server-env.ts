@@ -1,6 +1,7 @@
 // Server-only credential selection. Never fall back to production secrets in QA.
 import 'server-only'
 import { isAuditQA } from './qa-environment'
+import { QA_DATABASE_URL, selectQaServiceKey } from './qa-db-credentials.mjs'
 
 type ProtectedKey =
   | 'SUPABASE_SERVICE_ROLE_KEY'
@@ -15,7 +16,9 @@ export function getProtectedEnv(key: ProtectedKey): string | undefined {
   if (!isAuditQA()) return process.env[key]
   switch (key) {
     case 'SUPABASE_SERVICE_ROLE_KEY':
-      return process.env.EQHO_QA_SUPABASE_SERVICE_ROLE_KEY
+      return process.env.NEXT_PUBLIC_SUPABASE_URL === QA_DATABASE_URL
+        ? selectQaServiceKey(process.env.EQHO_QA_SUPABASE_SERVICE_ROLE_KEY, process.env.SUPABASE_SERVICE_ROLE_KEY)
+        : undefined
     case 'STRIPE_SECRET_KEY': {
       const value = process.env.EQHO_QA_STRIPE_SECRET_KEY
       return value && /^(sk_test_|rk_test_)/.test(value) ? value : undefined

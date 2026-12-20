@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { QA_DATABASE_URL, matchesQaRole, selectQaServiceKey } from './lib/qa-db-credentials.mjs'
 
 const packageVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version ?? ''
 const commitSha = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || '').slice(0, 7)
@@ -7,25 +8,21 @@ const commitSha = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA |
 const auditQA = process.env.VERCEL_ENV === 'preview'
   && process.env.VERCEL_GIT_COMMIT_REF === 'fix/audit-hardening-preview-dec20'
 
-const qaRef = 'fjhfrbuymcpsrsdgbuvz'
-const qaURL = `https://${qaRef}.supabase.co`
-if (!auditQA && process.env.NEXT_PUBLIC_SUPABASE_URL === qaURL) {
+if (!auditQA && process.env.NEXT_PUBLIC_SUPABASE_URL === QA_DATABASE_URL) {
   throw new Error('QA database must never be deployed outside its audit branch.')
 }
 if (auditQA) {
-  // These are the legacy JWT keys the QA project was configured with. Check
-  // project and role before building; never print credential values.
-  const belongsToQA = (key, role) => {
-    try {
-      const payload = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString())
-      return payload.ref === qaRef && payload.role === role
-    } catch { return false }
+  const issues = []
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL !== QA_DATABASE_URL) {
+    issues.push('NEXT_PUBLIC_SUPABASE_URL must equal the QA database URL')
   }
-  if (process.env.NEXT_PUBLIC_SUPABASE_URL !== qaURL
-    || !belongsToQA(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, 'anon')
-    || !belongsToQA(process.env.EQHO_QA_SUPABASE_SERVICE_ROLE_KEY, 'service_role')) {
-    throw new Error('Audit preview blocked: QA database URL or key does not match its isolated project.')
+  if (!matchesQaRole(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, 'anon')) {
+    issues.push('NEXT_PUBLIC_SUPABASE_ANON_KEY is missing or is not the QA legacy anon key')
   }
+  if (!selectQaServiceKey(process.env.EQHO_QA_SUPABASE_SERVICE_ROLE_KEY, process.env.SUPABASE_SERVICE_ROLE_KEY)) {
+    issues.push('EQHO_QA_SUPABASE_SERVICE_ROLE_KEY (or the branch-specific SUPABASE_SERVICE_ROLE_KEY) is missing or is not the QA legacy service_role key')
+  }
+  if (issues.length) throw new Error('Audit preview blocked: ' + issues.join('; '))
 }
 
 /** @type {import('next').NextConfig} */
