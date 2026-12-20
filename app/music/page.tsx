@@ -34,7 +34,7 @@ const COACH_POINTS = [
   },
   {
     title: 'Free to train, licensed to compete',
-    body: 'Use any track in training at no cost. You only need a licence when you take a routine to competition — so you can plan with confidence.',
+    body: 'The planned catalogue will offer tracks for training at no cost, with competition licences subject to the applicable track licence and competition rules.',
   },
   {
     title: 'Crafted by the best',
@@ -69,13 +69,14 @@ export default function MusicComingSoonPage() {
               <h1 className="mt-5 text-balance text-4xl font-extrabold tracking-tight sm:text-5xl">
                 Routine-ready music,{' '}
                 <span className="bg-[linear-gradient(135deg,#ff4fa3,#ff8a00)] bg-clip-text text-transparent">
-                  built into EQHO
+                  built into EQHO Player®
                 </span>
               </h1>
               <p className="mx-auto mt-4 max-w-xl text-pretty text-base leading-relaxed text-[#94a3b8] sm:text-lg">
-                We&apos;re building a curated catalogue of tracks made for
-                gymnastics routines — crafted by top composers and
-                choreographers, and cleared for competition. It&apos;s on the way.
+                EQHO Music is the upcoming music catalogue from EQHO Player.
+                We&apos;re building a curated collection of tracks for gymnastics
+                routines, crafted by composers and choreographers, with
+                training and competition licensing planned.
               </p>
               <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
                 <Link

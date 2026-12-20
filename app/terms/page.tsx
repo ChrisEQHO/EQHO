@@ -180,7 +180,16 @@ export default function TermsPage() {
               </p>
             </SectionCard>
 
-            <SectionCard title="10. Contact">
+            <SectionCard title="10. Trade marks and intellectual property">
+              <p>{LEGAL.trademarkNotice}</p>
+              <p>
+                The registration relates to the name EQHO Player. It does not grant
+                rights to music or other third-party content. Your responsibilities
+                for music uploaded to the Service are set out in section 4.
+              </p>
+            </SectionCard>
+
+            <SectionCard title="11. Contact">
               <p>
                 Questions about these terms? Email us at{' '}
                 <a

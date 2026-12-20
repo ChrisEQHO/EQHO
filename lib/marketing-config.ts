@@ -481,9 +481,10 @@ export const FOOTER_LINKS: { heading: string; links: { label: string; href: stri
  */
 export const LEGAL = {
   // Keep both legal pages on the SAME date whenever either is edited.
-  lastUpdated: '27 August 2026',
+  lastUpdated: '20 December 2026',
   // Confirmed legal identity (sole trader).
   operatorName: 'Christopher Rogers trading as EQHO Player',
+  trademarkNotice: 'EQHO Player® is a registered trade mark of Christopher Rogers in the United Kingdom (UK Trade Mark No. UK00004385022).',
   businessContact: 'Christopher Rogers',
   country: 'United Kingdom',
   // Confirmed, in-use contact details.
