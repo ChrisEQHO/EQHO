@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextRequest, NextResponse } from 'next/server'
 import {
   S3Client,
@@ -55,8 +56,8 @@ async function resolveUser(
 }
 
 function getR2Config() {
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY
+  const accessKeyId = getProtectedEnv('R2_ACCESS_KEY_ID')
+  const secretAccessKey = getProtectedEnv('R2_SECRET_ACCESS_KEY')
   const accountId = process.env.R2_ACCOUNT_ID
   const bucketName = process.env.R2_BUCKET_NAME
   const endpoint =
@@ -149,7 +150,7 @@ export async function POST(request: NextRequest) {
   if (!rawId && !name) return json({ error: 'Missing playlistId or name' }, 400)
 
   const serviceUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const serviceKey = getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY')
   if (!serviceUrl || !serviceKey) {
     return json({ error: 'Server storage not configured' }, 500)
   }
@@ -229,3 +230,4 @@ export async function POST(request: NextRequest) {
   console.log('[v0] playlist delete: success', { deletedPlaylists, deletedObjects })
   return json({ success: true, deletedObjects, deletedPlaylists })
 }
+

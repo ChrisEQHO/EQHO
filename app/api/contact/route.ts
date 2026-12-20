@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextResponse } from "next/server"
 import { Resend } from "resend"
 import { consumeFormQuota } from "@/lib/form-rate-limit"
@@ -17,7 +18,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 }
 
 export async function POST(request: Request) {
-  const apiKey = process.env.RESEND_API_KEY
+  const apiKey = getProtectedEnv('RESEND_API_KEY')
   if (!apiKey) {
     return NextResponse.json({ ok: false, error: "Email service is not configured." }, { status: 500 })
   }

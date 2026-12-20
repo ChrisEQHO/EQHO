@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 // Server-only helpers that bridge an incoming request to the pure entitlement
 // authority in `lib/entitlement.ts`. Used by `/api/entitlement` (the canonical
 // check for the mobile client gate) and by the protected write APIs.
@@ -50,7 +51,7 @@ export async function resolveUserFromRequest(
 
 function getAdminClient(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const serviceKey = getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY')
   if (!url || !serviceKey) return null
   return createServiceClient(url, serviceKey, {
     auth: { autoRefreshToken: false, persistSession: false },

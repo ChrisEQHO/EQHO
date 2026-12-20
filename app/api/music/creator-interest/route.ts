@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextResponse } from 'next/server'
 import { Resend } from 'resend'
 import { consumeFormQuota, formIp } from '@/lib/form-rate-limit'
@@ -104,7 +105,7 @@ export async function POST(request: Request) {
   }
 
   // Send the team notification. This is the authoritative success path.
-  const apiKey = process.env.RESEND_API_KEY
+  const apiKey = getProtectedEnv('RESEND_API_KEY')
   if (!apiKey) {
     return NextResponse.json(
       { ok: false, error: 'Email service is not configured.' },

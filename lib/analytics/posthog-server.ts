@@ -17,7 +17,7 @@ import "server-only"
 import { PostHog } from "posthog-node"
 import { ANALYTICS_EVENTS, sanitizeProps, type AnalyticsEvent } from "./events"
 
-const KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY
+const KEY = process.env.NEXT_PUBLIC_EQHO_AUDIT_QA === "1" ? undefined : process.env.NEXT_PUBLIC_POSTHOG_KEY
 const HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST ?? "https://eu.i.posthog.com"
 
 let client: PostHog | null = null
@@ -59,3 +59,4 @@ export async function captureServer(
 }
 
 export { ANALYTICS_EVENTS }
+

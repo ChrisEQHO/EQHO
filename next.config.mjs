@@ -3,10 +3,36 @@ import { readFileSync } from 'node:fs'
 const packageVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version ?? ''
 const commitSha = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || '').slice(0, 7)
 
+// Only the exact audit preview branch may use these QA-only integrations.
+const auditQA = process.env.VERCEL_ENV === 'preview'
+  && process.env.VERCEL_GIT_COMMIT_REF === 'fix/audit-hardening-preview-dec20'
+
+const qaRef = 'fjhfrbuymcpsrsdgbuvz'
+const qaURL = `https://${qaRef}.supabase.co`
+if (!auditQA && process.env.NEXT_PUBLIC_SUPABASE_URL === qaURL) {
+  throw new Error('QA database must never be deployed outside its audit branch.')
+}
+if (auditQA) {
+  // These are the legacy JWT keys the QA project was configured with. Check
+  // project and role before building; never print credential values.
+  const belongsToQA = (key, role) => {
+    try {
+      const payload = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString())
+      return payload.ref === qaRef && payload.role === role
+    } catch { return false }
+  }
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL !== qaURL
+    || !belongsToQA(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, 'anon')
+    || !belongsToQA(process.env.EQHO_QA_SUPABASE_SERVICE_ROLE_KEY, 'service_role')) {
+    throw new Error('Audit preview blocked: QA database URL or key does not match its isolated project.')
+  }
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // Non-secret build identifiers shown in Settings > Help > Diagnostics.
   env: {
+    NEXT_PUBLIC_EQHO_AUDIT_QA: auditQA ? '1' : '0',
     NEXT_PUBLIC_APP_VERSION: packageVersion,
     NEXT_PUBLIC_BUILD_NUMBER: process.env.BUILD_NUMBER || process.env.GITHUB_RUN_NUMBER || '',
     NEXT_PUBLIC_WEB_BUNDLE_VERSION: commitSha || `local-${new Date().toISOString().slice(0, 10)}`,
@@ -53,3 +79,4 @@ const nextConfig = {
 }
 
 export default nextConfig
+

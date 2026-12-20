@@ -1,3 +1,5 @@
+import { isAuditQA } from '@/lib/qa-environment'
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextRequest, NextResponse } from 'next/server'
 import { stripe } from '@/lib/stripe'
 import { getSupabaseAdmin } from '@/lib/supabase/admin'
@@ -43,7 +45,7 @@ export async function POST(request: NextRequest) {
   const signature = request.headers.get('stripe-signature')
 
   console.log('[WEBHOOK] Has signature:', !!signature)
-  console.log('[WEBHOOK] Has STRIPE_WEBHOOK_SECRET:', !!process.env.STRIPE_WEBHOOK_SECRET)
+  console.log('[WEBHOOK] Has STRIPE_WEBHOOK_SECRET:', !!getProtectedEnv('STRIPE_WEBHOOK_SECRET'))
   console.log('[WEBHOOK] Body length:', body.length)
 
   if (!signature) {
@@ -57,13 +59,15 @@ export async function POST(request: NextRequest) {
     event = stripe.webhooks.constructEvent(
       body,
       signature,
-      process.env.STRIPE_WEBHOOK_SECRET!
+      getProtectedEnv('STRIPE_WEBHOOK_SECRET')!
     )
     console.log('[WEBHOOK] Signature verified successfully')
   } catch (err) {
     console.error('[WEBHOOK] ERROR: Signature verification failed:', err instanceof Error ? err.message : err)
     return NextResponse.json({ error: 'Invalid signature' }, { status: 400 })
   }
+
+  if (isAuditQA() && event.livemode) return NextResponse.json({ error: 'Live events are not accepted in QA' }, { status: 400 })
 
   console.log('[WEBHOOK] Event type:', event.type)
   console.log('[WEBHOOK] Event id:', event.id)
@@ -300,3 +304,4 @@ async function syncLinkedSubscription(subscriptionId: string, customerId: string
     else if (subscription.status === 'canceled') await captureServer(profile.id, ANALYTICS_EVENTS.subscription_cancelled, { plan: 'pro' })
   }
 }
+

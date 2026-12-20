@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import 'server-only'
 import { createHmac } from 'node:crypto'
 import { getSupabaseAdmin } from '@/lib/supabase/admin'
@@ -11,7 +12,7 @@ type Scope = keyof typeof rules
 export type QuotaResult = 'allowed' | 'limited' | 'unavailable'
 
 export async function consumeFormQuota(scope: Scope, identity: string): Promise<QuotaResult> {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const key = getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY')
   if (!key || !identity) return 'unavailable'
   try {
     // Never persist the IP address, email, or user ID as plaintext.

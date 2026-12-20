@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextResponse } from 'next/server'
 import { debugNotFound, resolveDebugAccess } from '@/lib/debug-guard'
 
@@ -9,12 +10,12 @@ export async function GET() {
 
   // Booleans only: never return secret values, prefixes or IDs.
   const checks = {
-    STRIPE_SECRET_KEY: { configured: !!process.env.STRIPE_SECRET_KEY },
-    STRIPE_WEBHOOK_SECRET: { configured: !!process.env.STRIPE_WEBHOOK_SECRET },
-    STRIPE_PRICE_ID: { configured: !!process.env.STRIPE_PRICE_ID },
+    STRIPE_SECRET_KEY: { configured: !!getProtectedEnv('STRIPE_SECRET_KEY') },
+    STRIPE_WEBHOOK_SECRET: { configured: !!getProtectedEnv('STRIPE_WEBHOOK_SECRET') },
+    STRIPE_PRICE_ID: { configured: !!getProtectedEnv('STRIPE_PRICE_ID') },
     NEXT_PUBLIC_SUPABASE_URL: { configured: !!process.env.NEXT_PUBLIC_SUPABASE_URL },
     NEXT_PUBLIC_SUPABASE_ANON_KEY: { configured: !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY },
-    SUPABASE_SERVICE_ROLE_KEY: { configured: !!process.env.SUPABASE_SERVICE_ROLE_KEY },
+    SUPABASE_SERVICE_ROLE_KEY: { configured: !!getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY') },
     R2_BUCKET_NAME: { configured: !!process.env.R2_BUCKET_NAME },
   }
 
@@ -25,3 +26,4 @@ export async function GET() {
     checks,
   })
 }
+

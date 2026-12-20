@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import 'server-only'
 
 import Stripe from 'stripe'
@@ -17,7 +18,7 @@ let cachedStripe: Stripe | null = null
 function getStripe(): Stripe {
   if (cachedStripe) return cachedStripe
 
-  const key = process.env.STRIPE_SECRET_KEY
+  const key = getProtectedEnv('STRIPE_SECRET_KEY')
   if (!key) {
     throw new Error('Stripe is not configured: missing STRIPE_SECRET_KEY')
   }
@@ -42,7 +43,7 @@ export const stripe = new Proxy({} as Stripe, {
 // Subscription price - £4.99/month (EQHO Player)
 // Set STRIPE_PRICE_ID in your Vercel environment variables
 // This must be a real Stripe price ID starting with "price_"
-export const PRO_PRICE_ID = process.env.STRIPE_PRICE_ID || ''
+export const PRO_PRICE_ID = getProtectedEnv('STRIPE_PRICE_ID') || ''
 
 export const SUBSCRIPTION_CONFIG = {
   name: 'EQHO Player',

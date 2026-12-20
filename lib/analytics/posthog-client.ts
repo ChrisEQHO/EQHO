@@ -23,7 +23,7 @@ import { hasConsent } from "./consent"
 import { getPlatformContext } from "./device"
 import { anonymousUserId } from "./anonymous-id"
 
-const KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY
+const KEY = process.env.NEXT_PUBLIC_EQHO_AUDIT_QA === "1" ? undefined : process.env.NEXT_PUBLIC_POSTHOG_KEY
 const HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST
 const isV0Preview = process.env.NEXT_PUBLIC_V0_PREVIEW === "true"
 
@@ -216,3 +216,4 @@ export function groupClub(clubId?: string | null): void {
 export function getPostHog(): PostHog | null {
   return instance
 }
+

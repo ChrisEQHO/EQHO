@@ -3,7 +3,7 @@
 import { stripe } from '@/lib/stripe'
 import { resolvePortalConfiguration } from '@/lib/billing-portal'
 import { assertCustomerOwner, getOwnedSubscription } from '@/lib/stripe-ownership'
-import { CANONICAL_ORIGIN } from '@/lib/utils/site-url'
+import { getSiteOrigin } from '@/lib/utils/site-url'
 import { createClient } from '@/lib/supabase/server'
 import type { ProfileSubscription, SubscriptionStatus } from '@/lib/subscription-types'
 
@@ -80,7 +80,7 @@ export async function createCustomerPortalSession(): Promise<{ url: string | nul
     }
 
     await assertCustomerOwner(stripe, profile.stripe_customer_id, user)
-    const baseUrl = CANONICAL_ORIGIN
+    const baseUrl = getSiteOrigin()
 
     const session = await stripe.billingPortal.sessions.create({
       customer: profile.stripe_customer_id,

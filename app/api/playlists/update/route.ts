@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient as createSSRClient } from '@/lib/supabase/server'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
@@ -99,7 +100,7 @@ export async function POST(request: NextRequest) {
   }
 
   const serviceUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const serviceKey = getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY')
   if (!serviceUrl || !serviceKey) {
     return json({ error: 'Server storage not configured' }, 500)
   }
@@ -139,3 +140,4 @@ export async function POST(request: NextRequest) {
   console.log('[v0] playlist update: success', { playlistId, fields: Object.keys(updates) })
   return json({ success: true })
 }
+

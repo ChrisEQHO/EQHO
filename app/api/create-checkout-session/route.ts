@@ -1,9 +1,10 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextRequest, NextResponse } from 'next/server'
 import { stripe, PRO_PRICE_ID, SUBSCRIPTION_CONFIG } from '@/lib/stripe'
 import { createClient } from '@/lib/supabase/server'
 import { getSupabaseAdmin } from '@/lib/supabase/admin'
 import { getCheckoutCustomer, getExistingCheckout, checkoutIdempotencyKey } from '@/lib/subscription-checkout'
-import { CANONICAL_ORIGIN } from '@/lib/utils/site-url'
+import { getSiteOrigin } from '@/lib/utils/site-url'
 
 export async function POST(request: NextRequest) {
   try {
@@ -51,13 +52,13 @@ export async function POST(request: NextRequest) {
     console.log('[v0] has_used_trial:', hasUsedTrial)
 
     // Determine the base URL for redirects
-    const origin = CANONICAL_ORIGIN
+    const origin = getSiteOrigin()
     
     // Use the configured subscription price.
-    const priceId = process.env.STRIPE_PRICE_ID || PRO_PRICE_ID
+    const priceId = getProtectedEnv('STRIPE_PRICE_ID') || PRO_PRICE_ID
     
     console.log('[v0] Environment check:')
-    console.log('[v0]   STRIPE_PRICE_ID:', process.env.STRIPE_PRICE_ID ? 'SET' : 'NOT SET')
+    console.log('[v0]   STRIPE_PRICE_ID:', getProtectedEnv('STRIPE_PRICE_ID') ? 'SET' : 'NOT SET')
     console.log('[v0]   PRO_PRICE_ID fallback:', PRO_PRICE_ID || 'EMPTY')
     console.log('[v0]   Using price ID:', priceId)
     
@@ -70,7 +71,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Validate the secret key exists
-    const secretKey = process.env.STRIPE_SECRET_KEY
+    const secretKey = getProtectedEnv('STRIPE_SECRET_KEY')
     if (!secretKey) {
       console.error('[v0] ERROR: STRIPE_SECRET_KEY is not set')
       return NextResponse.json(

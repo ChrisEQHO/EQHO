@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 // Server-only: decide whether a user may download the CLEAN MASTER of a track.
 //
 // A user is entitled when ANY of these is true:
@@ -17,7 +18,7 @@ import type { StoreTrack, TrackEntitlement } from './types'
 
 function getAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const serviceKey = getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY')
   if (!url || !serviceKey) return null
   return createClient(url, serviceKey, {
     auth: { autoRefreshToken: false, persistSession: false },
@@ -76,3 +77,4 @@ export function resolveEntitlement(params: {
   if (hasPurchase) return { entitled: true, reason: 'purchase' }
   return { entitled: false, reason: 'none' }
 }
+

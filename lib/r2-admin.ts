@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import 'server-only'
 import {
   S3Client,
@@ -11,8 +12,8 @@ import {
 // this from client code — it would leak credentials into the bundle.
 
 function getR2Config() {
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY
+  const accessKeyId = getProtectedEnv('R2_ACCESS_KEY_ID')
+  const secretAccessKey = getProtectedEnv('R2_SECRET_ACCESS_KEY')
   const accountId = process.env.R2_ACCOUNT_ID
   const bucketName = process.env.R2_BUCKET_NAME
   const endpoint =
@@ -105,3 +106,4 @@ export async function deleteAllUserObjects(userId: string): Promise<DeleteUserOb
     }
   }
 }
+

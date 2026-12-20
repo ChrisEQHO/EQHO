@@ -1,3 +1,5 @@
+import { isAuditQA, QA_ORIGIN } from '@/lib/qa-environment'
+
 // Canonical origin resolution for auth redirect URLs (email confirmation,
 // password reset, OAuth callbacks).
 //
@@ -34,6 +36,7 @@ function isDevOrPreviewHost(hostname: string): boolean {
  * - Mobile (Capacitor) + bare apex + www + any production host: canonical www.
  */
 export function getSiteOrigin(): string {
+  if (isAuditQA()) return QA_ORIGIN
   if (typeof window === 'undefined') {
     return CANONICAL_ORIGIN
   }
@@ -56,3 +59,4 @@ export function getSiteOrigin(): string {
 }
 
 export { CANONICAL_ORIGIN }
+
