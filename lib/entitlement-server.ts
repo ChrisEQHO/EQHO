@@ -16,6 +16,9 @@ import {
   type EntitlementResult,
 } from '@/lib/entitlement'
 import type { SubscriptionStatus } from '@/lib/subscription-types'
+import { stripe } from '@/lib/stripe'
+import { getOwnedSubscription } from '@/lib/stripe-ownership'
+import { getSubscriptionPeriodEndDate } from '@/lib/stripe-shape'
 
 // Auth: cookie session (web) OR Bearer access token (mobile static export).
 // Identical resolution to /api/r2 and /api/playlists/*.
@@ -58,6 +61,8 @@ export interface EntitlementProfileRow {
   current_period_end: string | null
   trial_end: string | null
   email: string | null
+  stripe_subscription_id: string | null
+  stripe_customer_id: string | null
 }
 
 // Load the minimal profile fields the entitlement rule needs. Returns null if
@@ -69,7 +74,7 @@ export async function loadEntitlementProfile(
   if (!admin) return null
   const { data, error } = await admin
     .from('profiles')
-    .select('subscription_status, current_period_end, trial_end, email')
+    .select('subscription_status, current_period_end, trial_end, email, stripe_subscription_id, stripe_customer_id')
     .eq('id', userId)
     .maybeSingle()
   if (error) {
@@ -87,15 +92,37 @@ export async function evaluateForUser(
   request: NextRequest,
   user: User,
 ): Promise<{ result: EntitlementResult; profile: EntitlementProfileRow | null }> {
-  const profile = await loadEntitlementProfile(user.id)
+  let profile = await loadEntitlementProfile(user.id)
   const now = getServerNow(request)
-  const result = evaluateEntitlement({
-    now,
-    profile: profile
-      ? { subscription_status: profile.subscription_status, current_period_end: profile.current_period_end, trial_end: profile.trial_end }
-      : null,
-    email: user.email ?? null,
-  })
+  const decide = (row: EntitlementProfileRow | null) => evaluateEntitlement({ now, profile: row, email: user.email ?? null })
+  let result = decide(profile)
+
+  // Billing webhooks can be missed. For an expired cached trial, verify its
+  // actual subscription against Stripe before denying a paying customer.
+  if (result.reason === 'blocked-expired' && profile?.subscription_status === 'trialing' &&
+      profile.stripe_subscription_id && profile.stripe_customer_id) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const sub = await Promise.race([
+        getOwnedSubscription(stripe, profile.stripe_subscription_id, user),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Stripe check timed out')), 4000) }),
+      ])
+      const customer = typeof sub.customer === 'string' ? sub.customer : sub.customer.id
+      if (customer === profile.stripe_customer_id) {
+        profile = {
+          ...profile,
+          subscription_status: sub.status as SubscriptionStatus,
+          current_period_end: getSubscriptionPeriodEndDate(sub)?.toISOString() ?? null,
+          trial_end: sub.trial_end ? new Date(sub.trial_end * 1000).toISOString() : null,
+        }
+        result = decide(profile)
+      }
+    } catch {
+      console.warn('[entitlement] Could not verify stale Stripe subscription')
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
   return { result, profile }
 }
 

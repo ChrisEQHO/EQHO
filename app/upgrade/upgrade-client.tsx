@@ -8,6 +8,7 @@ import { ArrowLeft, CreditCard, Check, Sparkles, ArrowRight, Loader2, AlertCircl
 import { Button } from '@/components/ui/button'
 import { createClient } from '@/lib/supabase/client'
 import { getOfferCopy } from '@/lib/marketing-config'
+import { apiFetch } from '@/lib/api-client'
 
 // Check if running in v0 preview
 const isV0Preview = typeof window !== 'undefined' && (
@@ -24,6 +25,8 @@ export default function UpgradeClient() {
   const [redirectingToStripe, setRedirectingToStripe] = useState(false)
   const [user, setUser] = useState<{ id: string; email: string } | null>(null)
   const [hasSubscription, setHasSubscription] = useState(false)
+  const [accessReason, setAccessReason] = useState<string | null>(null)
+  const [verificationFailed, setVerificationFailed] = useState(false)
   // Prior subscription status (if any). Used to tell a returning user whose
   // access lapsed ("existing user") from a first-time visitor ("new user") so
   // the paywall copy speaks to the right situation.
@@ -62,40 +65,23 @@ export default function UpgradeClient() {
       const freshEmail = authUser.email || ''
       setUser({ id: authUser.id, email: freshEmail })
 
-      // Check profile for subscription status
-      let profile = null
-
-      const { data: profileById } = await supabase
-        .from('profiles')
-        .select('subscription_status, email')
-        .eq('id', authUser.id)
-        .single()
-
-      if (profileById) {
-        profile = profileById
-      } else if (authUser.email) {
-        // Fallback: look up by email (profiles is keyed on id, there is no user_id column)
-        const { data: profileByEmail } = await supabase
-          .from('profiles')
-          .select('subscription_status, email')
-          .ilike('email', authUser.email)
-          .single()
-        if (profileByEmail) {
-          profile = profileByEmail
-        }
+      // Use precisely the same verified decision as the player and API guards.
+      try {
+        const response = await apiFetch('/api/entitlement', { cache: 'no-store' })
+        if (!response.ok) throw new Error('Unable to verify access')
+        const entitlement = await response.json()
+        if (typeof entitlement.allowed !== 'boolean') throw new Error('Invalid access response')
+        setSubStatus(entitlement.status ?? null)
+        setAccessReason(entitlement.reason ?? null)
+        setHasSubscription(entitlement.allowed)
+      } catch {
+        setVerificationFailed(true)
+      } finally {
+        setLoading(false)
       }
-
-      if (profile?.subscription_status) {
-        setSubStatus(profile.subscription_status)
-        if (['active', 'trialing'].includes(profile.subscription_status)) {
-          setHasSubscription(true)
-        }
-      }
-
-      setLoading(false)
     }
 
-    checkSession()
+    void checkSession().catch(() => { setVerificationFailed(true); setLoading(false) })
   }, [router])
 
   const handleStartTrial = async () => {
@@ -163,6 +149,19 @@ export default function UpgradeClient() {
     )
   }
 
+  if (verificationFailed) {
+    return (
+      <div className="h-screen bg-[#020617] flex items-center justify-center p-4">
+        <div className="max-w-md text-center space-y-4">
+          <h2 className="text-2xl font-bold text-white">Unable to check your access</h2>
+          <p className="text-[#94a3b8]">Please retry. Do not start another subscription if you already have one.</p>
+          <Button onClick={() => window.location.reload()}>Retry</Button>
+          <Link className="block text-white underline" href="/billing">Manage billing</Link>
+        </div>
+      </div>
+    )
+  }
+
   if (hasSubscription) {
     return (
       <div className="h-screen bg-[#020617] flex items-center justify-center p-4">
@@ -170,7 +169,7 @@ export default function UpgradeClient() {
           <div className="w-16 h-16 rounded-full mx-auto mb-4 flex items-center justify-center bg-[#22c55e]">
             <Check className="h-8 w-8 text-white" />
           </div>
-          <h2 className="text-2xl font-bold mb-3 text-white">You&apos;re Already Subscribed!</h2>
+          <h2 className="text-2xl font-bold mb-3 text-white">{accessReason === 'grace' || accessReason === 'admin' || accessReason === 'free-phase' ? 'You have access to EQHO Player' : "You're Already Subscribed!"}</h2>
           <p className="text-sm mb-6 text-[#94a3b8]">You have full access to EQHO Player.</p>
           <Link href="/app">
             <Button className="h-11 px-6 text-sm font-semibold text-white border-0 bg-gradient-to-r from-[#ff4fa3] to-[#ff8a00]">
@@ -186,7 +185,7 @@ export default function UpgradeClient() {
   // returning user whose subscription lapsed sees the "existing user" variant;
   // everyone else sees "new user".
   const offer = getOfferCopy()
-  const isExistingUser = ['canceled', 'past_due', 'incomplete_expired', 'unpaid'].includes(
+  const isExistingUser = ['active', 'trialing', 'canceled', 'past_due', 'incomplete_expired', 'unpaid'].includes(
     subStatus ?? '',
   )
   const variant = isExistingUser ? offer.paywall.existingUser : offer.paywall.newUser

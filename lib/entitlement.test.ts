@@ -155,3 +155,19 @@ describe('expired trials', () => {
     expect(r.reason).toBe('blocked-expired')
   })
 })
+
+
+describe('Dec 20 incident recovery', () => {
+  const linked = { subscription_status: 'trialing' as const, trial_end: '2026-11-07T18:07:37Z', stripe_subscription_id: 'sub_example', stripe_customer_id: 'cus_example' }
+  it('temporarily restores previously linked trial access during recovery', () => {
+    expect(evaluateEntitlement({ now: new Date('2026-12-20T12:00:00Z'), profile: linked }).reason).toBe('grace')
+  })
+  it('expires recovery automatically without granting indefinite access', () => {
+    expect(evaluateEntitlement({ now: new Date('2026-12-23T06:00:00Z'), profile: linked }).allowed).toBe(false)
+  })
+  it('never grants recovery for a free user or an unlinked trial', () => {
+    const now = new Date('2026-12-20T12:00:00Z')
+    expect(evaluateEntitlement({ now, profile: { ...linked, subscription_status: 'free' } }).allowed).toBe(false)
+    expect(evaluateEntitlement({ now, profile: { ...linked, stripe_subscription_id: null } }).allowed).toBe(false)
+  })
+})

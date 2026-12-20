@@ -124,6 +124,8 @@ export interface EvaluateArgs {
         subscription_status?: SubscriptionStatus | null
         current_period_end?: string | null
         trial_end?: string | null
+        stripe_subscription_id?: string | null
+        stripe_customer_id?: string | null
       }
     | null
   email?: string | null
@@ -150,6 +152,17 @@ export function evaluateEntitlement({
   const status: SubscriptionStatus | undefined = profile?.subscription_status ?? undefined
 
   if (status === "trialing" && (profile?.trial_end || profile?.current_period_end) && !isFuture(profile.trial_end ?? profile.current_period_end, now)) {
+    // Temporary incident recovery: restore previously Stripe-linked access
+    // for 72 hours while stale subscription records are reconciled.
+    const incidentStart = Date.parse("2026-12-20T06:00:00Z")
+    const incidentEnd = Date.parse("2026-12-23T06:00:00Z")
+    const trialEnd = Date.parse(profile.trial_end ?? profile.current_period_end ?? "")
+    if (now.getTime() >= incidentStart && now.getTime() < incidentEnd &&
+        Number.isFinite(trialEnd) && trialEnd < incidentStart &&
+        profile.stripe_subscription_id?.startsWith("sub_") &&
+        profile.stripe_customer_id?.startsWith("cus_")) {
+      return { allowed: true, phase: "paywall", reason: "grace" }
+    }
     return { allowed: false, phase: "paywall", reason: "blocked-expired" }
   }
   if (status === "trialing") return { allowed: true, phase: "paywall", reason: "trialing" }
