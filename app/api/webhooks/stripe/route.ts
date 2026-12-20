@@ -71,47 +71,28 @@ export async function POST(request: NextRequest) {
 
   try {
     switch (event.type) {
-      case 'checkout.session.completed': {
-        const session = event.data.object as Stripe.Checkout.Session
-        await handleCheckoutCompleted(session, event.id)
+      case 'checkout.session.completed':
+      case 'checkout.session.async_payment_succeeded':
+        await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session, event.id)
         break
-      }
-
       case 'customer.subscription.created':
-      case 'customer.subscription.updated': {
-        const subscription = event.data.object as Stripe.Subscription
-        await handleSubscriptionUpdated(subscription, event.id)
-        break
-      }
-
-      case 'customer.subscription.trial_will_end': {
-        const subscription = event.data.object as Stripe.Subscription
-        await handleTrialWillEnd(subscription, event.id)
-        break
-      }
-
+      case 'customer.subscription.updated':
       case 'customer.subscription.deleted': {
         const subscription = event.data.object as Stripe.Subscription
-        await handleSubscriptionDeleted(subscription, event.id)
+        const customerId = typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id
+        await syncLinkedSubscription(subscription.id, customerId, event.id)
         break
       }
-
+      case 'invoice.paid':
+      case 'invoice.payment_succeeded':
       case 'invoice.payment_failed': {
         const invoice = event.data.object as Stripe.Invoice
-        await handlePaymentFailed(invoice, event.id)
+        const subscriptionId = getInvoiceSubscriptionId(invoice)
+        const customerId = typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id
+        // A one-off invoice must never change a player's subscription.
+        if (subscriptionId && customerId) await syncLinkedSubscription(subscriptionId, customerId, event.id)
         break
       }
-
-      // `invoice.paid` and the legacy `invoice.payment_succeeded` both mean a
-      // successful charge — treat them identically (the recurring payment that
-      // converts a trial into a paid, active subscription).
-      case 'invoice.paid':
-      case 'invoice.payment_succeeded': {
-        const invoice = event.data.object as Stripe.Invoice
-        await handlePaymentSucceeded(invoice, event.id)
-        break
-      }
-
       default:
         console.log(`[WEBHOOK] Unhandled event type: ${event.type}`)
     }
@@ -269,240 +250,53 @@ async function handleStorePurchaseCompleted(session: Stripe.Checkout.Session) {
   console.log('[WEBHOOK] ========== STORE PURCHASE HANDLER COMPLETE ==========')
 }
 
-async function handleSubscriptionUpdated(subscription: Stripe.Subscription, eventId: string) {
-  console.log('[WEBHOOK] ========== SUBSCRIPTION UPDATED ==========')
-  console.log('[WEBHOOK] subscription.id:', subscription.id)
-  console.log('[WEBHOOK] subscription.status:', subscription.status)
-  console.log('[WEBHOOK] subscription.customer:', subscription.customer)
-  console.log('[WEBHOOK] cancel_at_period_end:', subscription.cancel_at_period_end)
-  
-  const customerId = subscription.customer as string
-
-  // Try to find profile by stripe_customer_id
+// Lifecycle notifications can arrive late, duplicated or out of order. Only
+// update the exact currently linked subscription, using Stripe's current state
+// instead of the event snapshot. A concurrent profile write forces a retry.
+async function syncLinkedSubscription(subscriptionId: string, customerId: string, eventId: string) {
   const { data: profile, error: fetchError } = await supabaseAdmin
     .from('profiles')
-    .select('id, email')
+    .select('id, subscription_status, updated_at, last_stripe_event_id')
+    .eq('stripe_subscription_id', subscriptionId)
     .eq('stripe_customer_id', customerId)
-    .single()
+    .maybeSingle()
+  if (fetchError) throw fetchError
+  // A creation event may arrive before checkout completes, or a cancellation
+  // may refer to an old subscription. Checkout establishes the account link.
+  if (!profile || profile.last_stripe_event_id === eventId) return
 
-
-  if (!profile) {
-    console.log('[WEBHOOK] No profile found for customer:', customerId)
-    return
+  const subscription = await stripe.subscriptions.retrieve(subscriptionId)
+  const actualCustomer = typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id
+  if (actualCustomer !== customerId ||
+      (subscription.metadata.supabase_user_id && subscription.metadata.supabase_user_id !== profile.id)) {
+    throw new Error('Subscription lifecycle account mismatch')
   }
 
-  if (await isDuplicateEvent(profile.id, eventId)) return
-
-  const trialEnd = subscription.trial_end 
-    ? new Date(subscription.trial_end * 1000).toISOString()
-    : null
-
-  // Mark the user as Pro whenever the subscription is trialing or active.
-  const isProStatus = subscription.status === 'trialing' || subscription.status === 'active'
-
-  const { data: updateData, error } = await supabaseAdmin
-    .from('profiles')
-    .update({
-      plan: isProStatus ? 'pro' : 'none',
-      subscription_status: subscription.status,
-      trial_active: subscription.status === 'trialing',
-      // Latch: reaching trialing/active means the free trial has been consumed.
-      ...(isProStatus ? { has_used_trial: true } : {}),
-      stripe_subscription_id: subscription.id,
-      trial_end: trialEnd,
-      current_period_end: getSubscriptionPeriodEndDate(subscription)?.toISOString() ?? null,
-      // Surfaced on the billing screen so a user who cancelled sees when access
-      // ends. The entitlement rule keeps them in until current_period_end.
-      cancel_at_period_end: subscription.cancel_at_period_end ?? false,
-      last_stripe_event_id: eventId,
-      updated_at: new Date().toISOString(),
-    })
+  const isPro = subscription.status === 'active' || subscription.status === 'trialing'
+  const change = {
+    plan: isPro ? 'pro' : 'none',
+    subscription_status: subscription.status,
+    trial_active: subscription.status === 'trialing',
+    trial_start: subscription.trial_start ? new Date(subscription.trial_start * 1000).toISOString() : null,
+    trial_end: subscription.trial_end ? new Date(subscription.trial_end * 1000).toISOString() : null,
+    ...(isPro || subscription.trial_start ? { has_used_trial: true } : {}),
+    current_period_end: getSubscriptionPeriodEndDate(subscription)?.toISOString() ?? null,
+    cancel_at_period_end: subscription.cancel_at_period_end,
+    last_stripe_event_id: eventId,
+    updated_at: new Date().toISOString(),
+  }
+  let update = supabaseAdmin.from('profiles').update(change)
     .eq('id', profile.id)
-    .select()
-
-  if (error) {
-    console.error('[WEBHOOK] ERROR updating subscription:', error.message, error.details, error.hint)
-    throw error
-  }
-
-
-  // Server-side analytics: a subscription reaching trialing/active is the
-  // authoritative "started" signal. Keyed by the internal profile id (never an
-  // email). Idempotent per Stripe event via isDuplicateEvent above, so retries
-  // and repeated `updated` events cannot double-count. No-ops without a key.
-  if (isProStatus) {
-    await captureServer(profile.id, ANALYTICS_EVENTS.subscription_started, {
-      plan: 'pro',
-      reason: subscription.status,
-    })
-  }
-}
-
-// Stripe fires this ~3 days before a trial ends. We don't change entitlement
-// here (the trial is still valid); it's a hook point for a reminder and keeps
-// the profile's event bookkeeping current. Kept intentionally side-effect light.
-async function handleTrialWillEnd(subscription: Stripe.Subscription, eventId: string) {
-  console.log('[WEBHOOK] ========== TRIAL WILL END ==========')
-  console.log('[WEBHOOK] subscription.id:', subscription.id)
-  console.log('[WEBHOOK] trial_end:', subscription.trial_end ? new Date(subscription.trial_end * 1000).toISOString() : 'none')
-
-  const customerId = subscription.customer as string
-  const { data: profile } = await supabaseAdmin
-    .from('profiles')
-    .select('id')
+    .eq('stripe_subscription_id', subscriptionId)
     .eq('stripe_customer_id', customerId)
-    .single()
+  update = profile.updated_at == null ? update.is('updated_at', null) : update.eq('updated_at', profile.updated_at)
+  update = profile.last_stripe_event_id == null ? update.is('last_stripe_event_id', null) : update.eq('last_stripe_event_id', profile.last_stripe_event_id)
+  const { data, error } = await update.select('id')
+  if (error) throw error
+  if (!data?.length) throw new Error('Subscription profile changed during sync; retry event')
 
-  if (!profile) {
-    console.log('[WEBHOOK] No profile found for customer:', customerId)
-    return
-  }
-
-  if (await isDuplicateEvent(profile.id, eventId)) return
-
-  await supabaseAdmin
-    .from('profiles')
-    .update({ last_stripe_event_id: eventId, updated_at: new Date().toISOString() })
-    .eq('id', profile.id)
-
-  console.log('[WEBHOOK] Trial-will-end recorded for profile:', profile.id)
-}
-
-async function handleSubscriptionDeleted(subscription: Stripe.Subscription, eventId: string) {
-  console.log('[WEBHOOK] ========== SUBSCRIPTION DELETED ==========')
-  console.log('[WEBHOOK] subscription.id:', subscription.id)
-  console.log('[WEBHOOK] subscription.customer:', subscription.customer)
-  
-  const customerId = subscription.customer as string
-
-  const { data: profile } = await supabaseAdmin
-    .from('profiles')
-    .select('id')
-    .eq('stripe_customer_id', customerId)
-    .single()
-
-  if (!profile) {
-    console.log('[WEBHOOK] No profile found for customer:', customerId)
-    return
-  }
-
-  if (await isDuplicateEvent(profile.id, eventId)) return
-
-  // Mark canceled but PRESERVE current_period_end: the single grace rule in
-  // lib/entitlement.ts keeps a canceled user in the player until the end of the
-  // period they already paid for, then blocks them. Stripe still provides the
-  // period end on the deleted subscription, so refresh it to stay precise.
-  const periodEndDate = getSubscriptionPeriodEndDate(subscription)
-  const currentPeriodEnd = periodEndDate
-    ? periodEndDate.toISOString()
-    : undefined
-
-  const { data, error } = await supabaseAdmin
-    .from('profiles')
-    .update({
-      subscription_status: 'canceled',
-      trial_active: false,
-      plan: 'none',
-      ...(currentPeriodEnd ? { current_period_end: currentPeriodEnd } : {}),
-      last_stripe_event_id: eventId,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', profile.id)
-    .select()
-
-  if (error) {
-    console.error('[WEBHOOK] ERROR handling subscription deletion:', error.message)
-    throw error
-  }
-
-
-  // Server-side analytics: authoritative cancellation signal, keyed by the
-  // internal profile id. Idempotent per Stripe event via isDuplicateEvent
-  // above. No-ops without a PostHog key.
-  await captureServer(profile.id, ANALYTICS_EVENTS.subscription_cancelled, {
-    plan: 'pro',
-  })
-}
-
-async function handlePaymentFailed(invoice: Stripe.Invoice, eventId: string) {
-  console.log('[WEBHOOK] ========== PAYMENT FAILED ==========')
-  console.log('[WEBHOOK] invoice.id:', invoice.id)
-  console.log('[WEBHOOK] invoice.customer:', invoice.customer)
-  
-  const customerId = invoice.customer as string
-
-  const { data: profile } = await supabaseAdmin
-    .from('profiles')
-    .select('id')
-    .eq('stripe_customer_id', customerId)
-    .single()
-
-  if (!profile) {
-    console.log('[WEBHOOK] No profile found for customer:', customerId)
-    return
-  }
-
-  if (await isDuplicateEvent(profile.id, eventId)) return
-
-  const { data, error } = await supabaseAdmin
-    .from('profiles')
-    .update({
-      subscription_status: 'past_due',
-      last_stripe_event_id: eventId,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', profile.id)
-    .select()
-
-  if (error) {
-    console.error('[WEBHOOK] ERROR handling payment failure:', error.message)
-    throw error
-  }
-  
-  console.log('[WEBHOOK] SUCCESS: Updated to past_due:', JSON.stringify(data))
-}
-
-async function handlePaymentSucceeded(invoice: Stripe.Invoice, eventId: string) {
-  console.log('[WEBHOOK] ========== PAYMENT SUCCEEDED ==========')
-  console.log('[WEBHOOK] invoice.id:', invoice.id)
-  console.log('[WEBHOOK] invoice.customer:', invoice.customer)
-  const invoiceSubscriptionId = getInvoiceSubscriptionId(invoice)
-  console.log('[WEBHOOK] invoice.subscription:', invoiceSubscriptionId)
-  
-  const customerId = invoice.customer as string
-
-  // Only update if this is for an active subscription
-  if (invoiceSubscriptionId) {
-    const { data: profile } = await supabaseAdmin
-      .from('profiles')
-      .select('id')
-      .eq('stripe_customer_id', customerId)
-      .single()
-
-    if (!profile) {
-      console.log('[WEBHOOK] No profile found for customer:', customerId)
-      return
-    }
-
-    if (await isDuplicateEvent(profile.id, eventId)) return
-
-    const { data, error } = await supabaseAdmin
-      .from('profiles')
-      .update({
-        subscription_status: 'active',
-        trial_active: false,
-        has_used_trial: true,
-        cancel_at_period_end: false,
-        last_stripe_event_id: eventId,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', profile.id)
-      .select()
-
-    if (error) {
-      console.error('[WEBHOOK] ERROR handling payment success:', error.message)
-    } else {
-      console.log('[WEBHOOK] SUCCESS: Updated to active:', JSON.stringify(data))
-    }
+  if (profile.subscription_status !== subscription.status) {
+    if (isPro) await captureServer(profile.id, ANALYTICS_EVENTS.subscription_started, { plan: 'pro', reason: subscription.status })
+    else if (subscription.status === 'canceled') await captureServer(profile.id, ANALYTICS_EVENTS.subscription_cancelled, { plan: 'pro' })
   }
 }
