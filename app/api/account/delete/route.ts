@@ -153,11 +153,11 @@ export async function POST(request: NextRequest) {
 
     deleteUserRows: async (userId) => {
       if (!adminClient) return
-      const results = await Promise.all([
-        adminClient.from('cloud_tracks').delete().eq('user_id', userId),
-        adminClient.from('cloud_playlists').delete().eq('user_id', userId),
-      ])
-      if (results.some((result) => result.error)) throw new Error('Database cleanup incomplete')
+      // These are the actual live database tables; never delete other users' rows.
+      for (const table of ['tracks', 'playlists', 'athletes']) {
+        const { error } = await adminClient.from(table).delete().eq('user_id', userId)
+        if (error) throw new Error('Database cleanup incomplete')
+      }
       // Profile is retained until the auth.users FK cascade removes it, so a
       // retry can still find the billing references if Auth deletion fails.
     },
