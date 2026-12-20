@@ -49,5 +49,6 @@ export const SUBSCRIPTION_CONFIG = {
   price: 499, // £4.99 in pence
   currency: 'gbp',
   interval: 'month' as const,
-  trialDays: 14,
+  trialDays: 30,
 }
+

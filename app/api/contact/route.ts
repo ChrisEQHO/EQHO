@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { Resend } from "resend"
+import { consumeFormQuota } from "@/lib/form-rate-limit"
 import { createClient } from "@/lib/supabase/server"
 
 const TO_ADDRESS = "info@eqho-player.com"
@@ -39,7 +40,10 @@ export async function POST(request: Request) {
 
   let body: { subject?: string; message?: string; category?: string }
   try {
-    body = await request.json()
+    const raw = await request.text()
+    if (raw.length > 12000) return NextResponse.json({ ok: false, error: "Submission is too long." }, { status: 413 })
+    body = JSON.parse(raw)
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.values(body).some(v => typeof v !== "string")) throw new Error("Invalid body")
   } catch {
     return NextResponse.json({ ok: false, error: "Invalid request." }, { status: 400 })
   }
@@ -55,6 +59,10 @@ export async function POST(request: Request) {
   if (message.length > 5000) {
     return NextResponse.json({ ok: false, error: "Message is too long (max 5000 characters)." }, { status: 400 })
   }
+
+  if (subject.length > 200) return NextResponse.json({ ok: false, error: "Subject is too long." }, { status: 400 })
+  const quota = await consumeFormQuota("contact", user.id)
+  if (quota !== "allowed") return NextResponse.json({ ok: false, error: quota === "limited" ? "Too many messages. Please try again later." : "Message service temporarily unavailable." }, { status: quota === "limited" ? 429 : 503 })
 
   const userEmail = user.email
   const emailSubject = `[EQHO ${categoryLabel}] ${subject || "New message"}`
@@ -97,3 +105,4 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "Failed to send. Please try again." }, { status: 502 })
   }
 }
+

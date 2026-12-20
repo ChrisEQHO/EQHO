@@ -1,3 +1,4 @@
+import { isStoreEnabled } from '@/lib/store/flags'
 import { NextRequest, NextResponse } from 'next/server'
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3'
 import { createClient } from '@/lib/supabase/server'
@@ -114,6 +115,7 @@ async function streamKey(key: string, opts: { downloadName?: string } = {}) {
 }
 
 export async function GET(request: NextRequest) {
+  if (!isStoreEnabled()) return NextResponse.json({ error: 'Store not available' }, { status: 404 })
   const { searchParams } = new URL(request.url)
   const slug = searchParams.get('slug')
   const type = (searchParams.get('type') || 'preview').toLowerCase()
@@ -184,3 +186,4 @@ export async function GET(request: NextRequest) {
   const downloadName = wantsDownload ? `${track.slug}.mp3` : undefined
   return streamKey(track.master_key, { downloadName })
 }
+

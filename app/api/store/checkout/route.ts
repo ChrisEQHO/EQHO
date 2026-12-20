@@ -1,3 +1,4 @@
+import { isStoreEnabled } from '@/lib/store/flags'
 import { NextRequest, NextResponse } from 'next/server'
 import { stripe } from '@/lib/stripe'
 import { createClient } from '@/lib/supabase/server'
@@ -25,6 +26,7 @@ function getAdminClient() {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isStoreEnabled()) return NextResponse.json({ error: 'Store not available' }, { status: 404 })
   try {
     const supabase = await createClient()
     if (!supabase) {
@@ -201,3 +203,4 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: `Could not start checkout: ${detail}` }, { status: 500 })
   }
 }
+

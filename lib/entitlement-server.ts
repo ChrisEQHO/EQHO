@@ -19,6 +19,7 @@ import type { SubscriptionStatus } from '@/lib/subscription-types'
 import { stripe } from '@/lib/stripe'
 import { getOwnedSubscription } from '@/lib/stripe-ownership'
 import { getSubscriptionPeriodEndDate } from '@/lib/stripe-shape'
+import { shouldVerifyBilling } from '@/lib/entitlement-refresh'
 
 // Auth: cookie session (web) OR Bearer access token (mobile static export).
 // Identical resolution to /api/r2 and /api/playlists/*.
@@ -63,6 +64,8 @@ export interface EntitlementProfileRow {
   email: string | null
   stripe_subscription_id: string | null
   stripe_customer_id: string | null
+  updated_at?: string | null
+  last_stripe_event_id?: string | null
 }
 
 // Load the minimal profile fields the entitlement rule needs. Returns null if
@@ -74,7 +77,7 @@ export async function loadEntitlementProfile(
   if (!admin) return null
   const { data, error } = await admin
     .from('profiles')
-    .select('subscription_status, current_period_end, trial_end, email, stripe_subscription_id, stripe_customer_id')
+    .select('subscription_status, current_period_end, trial_end, email, stripe_subscription_id, stripe_customer_id, updated_at, last_stripe_event_id')
     .eq('id', userId)
     .maybeSingle()
   if (error) {
@@ -97,10 +100,12 @@ export async function evaluateForUser(
   const decide = (row: EntitlementProfileRow | null) => evaluateEntitlement({ now, profile: row, email: user.email ?? null })
   let result = decide(profile)
 
-  // Billing webhooks can be missed. For an expired cached trial, verify its
-  // actual subscription against Stripe before denying a paying customer.
-  if (result.reason === 'blocked-expired' && profile?.subscription_status === 'trialing' &&
-      profile.stripe_subscription_id && profile.stripe_customer_id) {
+  // Verify stale linked billing state against Stripe, including a previously
+  // paid account. Fresh billing state and admin access do not incur a request.
+  // Never revoke a previously active account just because Stripe is unavailable.
+  if (result.reason !== 'admin' && profile?.stripe_subscription_id && profile.stripe_customer_id &&
+      shouldVerifyBilling(profile, now)) {
+    const before = profile
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const sub = await Promise.race([
@@ -108,17 +113,33 @@ export async function evaluateForUser(
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Stripe check timed out')), 4000) }),
       ])
       const customer = typeof sub.customer === 'string' ? sub.customer : sub.customer.id
-      if (customer === profile.stripe_customer_id) {
-        profile = {
-          ...profile,
-          subscription_status: sub.status as SubscriptionStatus,
-          current_period_end: getSubscriptionPeriodEndDate(sub)?.toISOString() ?? null,
-          trial_end: sub.trial_end ? new Date(sub.trial_end * 1000).toISOString() : null,
-        }
+      if (customer === before.stripe_customer_id) {
+        const trialEnd = sub.trial_end ? new Date(sub.trial_end * 1000).toISOString() : null
+        const periodEnd = getSubscriptionPeriodEndDate(sub)?.toISOString() ?? null
+        profile = { ...before, subscription_status: sub.status as SubscriptionStatus, current_period_end: periodEnd, trial_end: trialEnd }
         result = decide(profile)
+        const admin = getAdminClient()
+        if (admin && (before.subscription_status !== sub.status || before.current_period_end !== periodEnd || before.trial_end !== trialEnd)) {
+          const pro = sub.status === 'active' || sub.status === 'trialing'
+          let update = admin.from('profiles').update({
+            subscription_status: sub.status, plan: pro ? 'pro' : 'none', trial_active: sub.status === 'trialing',
+            trial_start: sub.trial_start ? new Date(sub.trial_start * 1000).toISOString() : null,
+            trial_end: trialEnd, current_period_end: periodEnd, cancel_at_period_end: sub.cancel_at_period_end,
+            ...(pro || sub.trial_start ? {has_used_trial:true} : {}), updated_at: new Date().toISOString(),
+          }).eq('id', user.id).eq('stripe_subscription_id', sub.id).eq('stripe_customer_id', customer)
+          update = before.updated_at == null ? update.is('updated_at', null) : update.eq('updated_at', before.updated_at)
+          update = before.last_stripe_event_id == null ? update.is('last_stripe_event_id', null) : update.eq('last_stripe_event_id', before.last_stripe_event_id)
+          const { data, error } = await update.select('id')
+          if (error) console.warn('[entitlement] Verified billing state could not be cached')
+          else if (!data?.length) {
+            // A concurrent webhook won. Prefer the newly stored state.
+            const current = await loadEntitlementProfile(user.id)
+            if (current && current.updated_at !== before.updated_at) { profile = current; result = decide(current) }
+          }
+        }
       }
     } catch {
-      console.warn('[entitlement] Could not verify stale Stripe subscription')
+      console.warn('[entitlement] Could not verify stale Stripe subscription; preserving existing decision')
     } finally {
       if (timer) clearTimeout(timer)
     }
@@ -136,3 +157,4 @@ export async function requirePlayerEntitlement(
   if (!isProductionRuntime()) return { allowed: true, result }
   return { allowed: result.allowed, result }
 }
+
