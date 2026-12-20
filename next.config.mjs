@@ -15,7 +15,7 @@ const nextConfig = {
   // dir so it never clobbers the running dev server's .next. Removed after diagnosis.
   ...(process.env.BUILD_PROBE === '1' && { distDir: '.next-probe' }),
   images: {
-    unoptimized: true,
+    unoptimized: process.env.NEXT_PUBLIC_BUILD_TARGET === 'mobile',
   },
   // Canonical-domain redirect: send the bare apex to www, preserving the FULL
   // path and query string (`:path*` + automatic query passthrough). This keeps

@@ -48,7 +48,7 @@ export function CreatorInterestForm() {
       const res = await fetch('/api/music/creator-interest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, links, message, company: '' }),
+        body: JSON.stringify({ name, email, links, message, company: String(data.get('company') || '') }),
       })
       const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean

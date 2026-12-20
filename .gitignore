@@ -29,3 +29,6 @@ demo-source/
 # `cap sync` can find Package.swift and the Swift sources).
 !/native/eqho-audio/ios/
 !/native/eqho-audio/android/
+
+# Local build probes
+.next-probe/

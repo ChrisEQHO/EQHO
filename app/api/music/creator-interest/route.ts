@@ -36,7 +36,12 @@ export async function POST(request: Request) {
     company?: string
   }
   try {
-    body = await request.json()
+    const raw = await request.text()
+    if (raw.length > 10000) return NextResponse.json({ ok: false, error: 'Submission is too long.' }, { status: 413 })
+    body = JSON.parse(raw)
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.values(body).some((value) => typeof value !== 'string')) {
+      return NextResponse.json({ ok: false, error: 'Invalid request.' }, { status: 400 })
+    }
   } catch {
     return NextResponse.json({ ok: false, error: 'Invalid request.' }, { status: 400 })
   }

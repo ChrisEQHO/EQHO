@@ -82,12 +82,13 @@ export async function deleteAllUserObjects(userId: string): Promise<DeleteUserOb
         .map((Key) => ({ Key }))
 
       if (objects.length > 0) {
-        await client.send(
+        const result = await client.send(
           new DeleteObjectsCommand({
             Bucket: bucket,
             Delete: { Objects: objects, Quiet: true },
           }),
         )
+        if (result.Errors?.length) throw new Error('One or more stored objects could not be deleted')
         deleted += objects.length
       }
 

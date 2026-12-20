@@ -4,6 +4,7 @@ import { createClient as createSSRClient } from '@/lib/supabase/server'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import type { SupabaseClient, User } from '@supabase/supabase-js'
 import { deleteAllUserObjects } from '@/lib/r2-admin'
+import { assertCustomerOwner, getOwnedSubscription } from '@/lib/stripe-ownership'
 import { runAccountDeletion } from '@/lib/account-deletion'
 import { captureServer, ANALYTICS_EVENTS } from '@/lib/analytics/posthog-server'
 
@@ -105,22 +106,24 @@ export async function POST(request: NextRequest) {
 
   const stripe = getStripe()
 
+  const user = await resolveUser(request, supabase)
+  if (!user) return json({ success: false, error: 'Not authenticated' }, 401)
   const result = await runAccountDeletion({
     hasServiceKey,
 
     // Server-verified caller — never a client-supplied id.
     resolveUserId: async () => {
-      const user = await resolveUser(request, supabase)
-      return user?.id ?? null
+      return user.id
     },
 
     getStripeRefs: async (userId) => {
       if (!adminClient) return { subscriptionId: null, customerId: null }
-      const { data } = await adminClient
+      const { data, error } = await adminClient
         .from('profiles')
         .select('stripe_subscription_id, stripe_customer_id')
         .eq('id', userId)
         .maybeSingle()
+      if (error) throw error
       return {
         subscriptionId: (data?.stripe_subscription_id as string | null) ?? null,
         customerId: (data?.stripe_customer_id as string | null) ?? null,
@@ -129,30 +132,34 @@ export async function POST(request: NextRequest) {
 
     cancelSubscription: async (subscriptionId) => {
       if (!stripe) throw new Error('Stripe not configured')
-      await stripe.subscriptions.cancel(subscriptionId)
+      const sub = await getOwnedSubscription(stripe, subscriptionId, user)
+      if (sub.status !== 'canceled' && sub.status !== 'incomplete_expired') await stripe.subscriptions.cancel(subscriptionId)
     },
 
     listCancellableSubscriptions: async (customerId) => {
-      if (!stripe) return []
-      const subs = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 })
-      return subs.data
-        .filter((s) => s.status === 'active' || s.status === 'trialing' || s.status === 'past_due')
-        .map((s) => s.id)
+      if (!stripe) throw new Error('Stripe not configured')
+      await assertCustomerOwner(stripe, customerId, user)
+      const ids: string[] = []
+      for await (const sub of stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 })) {
+        if (sub.status !== 'canceled' && sub.status !== 'incomplete_expired') ids.push(sub.id)
+      }
+      return ids
     },
 
     deleteStorageObjects: async (userId) => {
-      await deleteAllUserObjects(userId)
+      const result = await deleteAllUserObjects(userId)
+      if (!result.ok) throw new Error('Storage cleanup incomplete')
     },
 
     deleteUserRows: async (userId) => {
       if (!adminClient) return
-      // allSettled: one failing table must not stop the others (and the Auth-user
-      // deletion cascades FK-linked rows regardless).
-      await Promise.allSettled([
+      const results = await Promise.all([
         adminClient.from('cloud_tracks').delete().eq('user_id', userId),
         adminClient.from('cloud_playlists').delete().eq('user_id', userId),
-        adminClient.from('profiles').delete().eq('id', userId),
       ])
+      if (results.some((result) => result.error)) throw new Error('Database cleanup incomplete')
+      // Profile is retained until the auth.users FK cascade removes it, so a
+      // retry can still find the billing references if Auth deletion fails.
     },
 
     deleteAuthUser: async (userId) => {

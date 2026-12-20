@@ -123,6 +123,7 @@ export interface EvaluateArgs {
     | {
         subscription_status?: SubscriptionStatus | null
         current_period_end?: string | null
+        trial_end?: string | null
       }
     | null
   email?: string | null
@@ -148,6 +149,9 @@ export function evaluateEntitlement({
   // 3. Paywall phase — a real entitlement is required.
   const status: SubscriptionStatus | undefined = profile?.subscription_status ?? undefined
 
+  if (status === "trialing" && (profile?.trial_end || profile?.current_period_end) && !isFuture(profile.trial_end ?? profile.current_period_end, now)) {
+    return { allowed: false, phase: "paywall", reason: "blocked-expired" }
+  }
   if (status === "trialing") return { allowed: true, phase: "paywall", reason: "trialing" }
   if (status === "active") return { allowed: true, phase: "paywall", reason: "active" }
 

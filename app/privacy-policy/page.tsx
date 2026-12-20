@@ -1,3 +1,4 @@
+import { AnalyticsPreferencesButton } from '@/components/analytics/consent-banner'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import Image from 'next/image'
@@ -216,10 +217,7 @@ export default function PrivacyPolicyPage() {
               ]}
             />
             <p>
-              We use aggregate, privacy-friendly usage analytics on our website
-              only. These analytics do not use advertising cookies and do not
-              track you across other companies&apos; apps or websites. The EQHO
-              Player mobile apps do not load this analytics.
+              We use aggregate website analytics from Vercel and optional product analytics from PostHog on supported web and mobile builds. PostHog product analytics require your permission; we disable session recording. We also record limited pseudonymised account and subscription lifecycle events on our server. We do not use advertising trackers.
             </p>
           </SectionCard>
 
@@ -275,6 +273,7 @@ export default function PrivacyPolicyPage() {
                 'Stripe — trial, subscription and payment processing',
                 'Resend — transactional and service email',
                 'Vercel — website and application hosting, and privacy-friendly website analytics',
+                'PostHog — optional product usage analytics and limited server-side lifecycle events',
               ]}
             />
             <p>
@@ -399,12 +398,9 @@ export default function PrivacyPolicyPage() {
               ]}
             />
             <p>
-              We do not use advertising or marketing tracking technologies. Our
-              website analytics are privacy-friendly and do not use advertising
-              cookies, so no cookie-consent banner is required. If we ever
-              introduce non-essential analytics, advertising or marketing
-              technologies, we will block them until valid consent is obtained.
+              We do not use advertising or marketing tracking technologies. Essential storage supports sign-in and player features. Optional PostHog product analytics are disabled unless you allow them. You may withdraw permission at any time.
             </p>
+            <p><AnalyticsPreferencesButton /></p>
           </SectionCard>
 
           <SectionCard title="Security">
