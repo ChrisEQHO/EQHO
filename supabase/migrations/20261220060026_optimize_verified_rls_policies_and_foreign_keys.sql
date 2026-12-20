@@ -1,0 +1,16 @@
+CREATE INDEX IF NOT EXISTS idx_athletes_user_id ON public.athletes(user_id);
+CREATE INDEX IF NOT EXISTS idx_playlists_user_id ON public.playlists(user_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_athlete_id ON public.tracks(athlete_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_playlist_id ON public.tracks(playlist_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_user_id ON public.tracks(user_id);
+ALTER POLICY "Users can manage own athletes" ON public.athletes TO authenticated USING ((select auth.uid())=user_id) WITH CHECK ((select auth.uid())=user_id);
+ALTER POLICY "Users can manage own playlists" ON public.playlists TO authenticated USING ((select auth.uid())=user_id) WITH CHECK ((select auth.uid())=user_id);
+ALTER POLICY "Users can manage own tracks" ON public.tracks TO authenticated USING ((select auth.uid())=user_id) WITH CHECK ((select auth.uid())=user_id);
+ALTER POLICY "Users can manage own settings" ON public.coach_settings TO authenticated USING ((select auth.uid())=user_id) WITH CHECK ((select auth.uid())=user_id);
+ALTER POLICY "Users can view own player activity" ON public.player_activity TO authenticated USING ((select auth.uid())=user_id);
+ALTER POLICY "Service role has full access to player activity" ON public.player_activity TO service_role USING (true) WITH CHECK (true);
+ALTER POLICY "Service role has full access" ON public.profiles TO service_role USING (true) WITH CHECK (true);
+ALTER POLICY "Service role manages signup notifications" ON public.signup_notifications TO service_role USING (true) WITH CHECK (true);
+ALTER POLICY "Service role can read all deletion records" ON public.deleted_accounts TO service_role USING (true);
+ALTER POLICY "Users can insert their own deletion record" ON public.deleted_accounts TO authenticated WITH CHECK ((select auth.uid())=user_id);
+CREATE POLICY "Service role manages creator enquiries" ON public.music_creator_interest TO service_role USING (true) WITH CHECK (true);
