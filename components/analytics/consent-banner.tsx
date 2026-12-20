@@ -19,8 +19,7 @@ export function ConsentBanner() {
   const [visible, setVisible] = useState(false)
 
   useEffect(() => {
-    if (!analyticsAllowed()) return
-    if (getConsent() === "unset") setVisible(true)
+    if (analyticsAllowed() && getConsent() === "unset") setVisible(true)
     const open = () => setVisible(true)
     window.addEventListener('eqho-analytics-preferences', open)
     return () => window.removeEventListener('eqho-analytics-preferences', open)
@@ -42,7 +41,7 @@ export function ConsentBanner() {
     >
       <div className="w-full max-w-2xl rounded-2xl border border-white/10 bg-[#0b1220]/95 p-4 text-sm text-white shadow-[0_10px_40px_rgba(0,0,0,0.45)] backdrop-blur md:flex md:items-center md:gap-4">
         <p className="text-pretty leading-relaxed text-white/80">
-          Optional product analytics help us improve EQHO. You can decline without affecting player features. Session recordings are disabled. You can change your choice in our Privacy Policy.
+          {analyticsAllowed() ? 'Optional product analytics help us improve EQHO. You can decline without affecting player features. Session recordings are disabled.' : 'Optional product analytics are currently unavailable. Your preference will still be saved on this device.'} You can change your choice in our Privacy Policy.
         </p>
         <div className="mt-3 flex shrink-0 gap-2 md:mt-0">
           <button

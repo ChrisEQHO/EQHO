@@ -462,6 +462,11 @@ function CompleteSignupContent() {
               </div>
             </div>
 
+            <label className="flex items-start gap-3 text-sm text-[#cbd5e1]">
+              <input type="checkbox" required className="mt-1 h-4 w-4 shrink-0 accent-[#ff4fa3]" />
+              <span>I agree to the <Link href="/terms" target="_blank" rel="noopener noreferrer" className="underline">Terms of Service</Link> and acknowledge the <Link href="/privacy-policy" target="_blank" rel="noopener noreferrer" className="underline">Privacy Policy</Link>.</span>
+            </label>
+
             <button
               type="submit"
               disabled={loading}
