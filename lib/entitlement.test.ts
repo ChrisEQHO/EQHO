@@ -146,3 +146,12 @@ describe('custom PAYWALL_START_AT env override', () => {
     expect(isBeforePaywall(new Date('2026-12-31T00:00:00Z'))).toBe(true)
   })
 })
+
+
+describe('expired trials', () => {
+  it('denies an explicitly expired trial even if its status is stale', () => {
+    const r = evaluateEntitlement({ now: new Date('2026-12-20T12:00:00Z'), profile: { subscription_status: 'trialing', trial_end: '2026-12-19T12:00:00Z' }, email: 'user@example.com' })
+    expect(r.allowed).toBe(false)
+    expect(r.reason).toBe('blocked-expired')
+  })
+})

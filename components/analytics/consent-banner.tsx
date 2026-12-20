@@ -21,6 +21,9 @@ export function ConsentBanner() {
   useEffect(() => {
     if (!analyticsAllowed()) return
     if (getConsent() === "unset") setVisible(true)
+    const open = () => setVisible(true)
+    window.addEventListener('eqho-analytics-preferences', open)
+    return () => window.removeEventListener('eqho-analytics-preferences', open)
   }, [])
 
   if (!visible) return null
@@ -39,9 +42,7 @@ export function ConsentBanner() {
     >
       <div className="w-full max-w-2xl rounded-2xl border border-white/10 bg-[#0b1220]/95 p-4 text-sm text-white shadow-[0_10px_40px_rgba(0,0,0,0.45)] backdrop-blur md:flex md:items-center md:gap-4">
         <p className="text-pretty leading-relaxed text-white/80">
-          We use privacy-first analytics to improve EQHO. Optional session
-          diagnostics stay off unless you allow them, and all inputs and on-screen
-          text are masked. No names, emails, or audio are ever recorded.
+          Optional product analytics help us improve EQHO. You can decline without affecting player features. Session recordings are disabled. You can change your choice in our Privacy Policy.
         </p>
         <div className="mt-3 flex shrink-0 gap-2 md:mt-0">
           <button
@@ -62,4 +63,8 @@ export function ConsentBanner() {
       </div>
     </div>
   )
+}
+
+export function AnalyticsPreferencesButton() {
+  return <button type="button" onClick={() => window.dispatchEvent(new Event('eqho-analytics-preferences'))} className="underline underline-offset-4">Change analytics preferences</button>
 }

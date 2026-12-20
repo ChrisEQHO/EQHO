@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { stripe, PRO_PRICE_ID } from '@/lib/stripe'
 import { createClient } from '@/lib/supabase/server'
+import { assertCustomerOwner } from '@/lib/stripe-ownership'
+import { CANONICAL_ORIGIN } from '@/lib/utils/site-url'
 
 export async function POST(request: NextRequest) {
   try {
@@ -34,15 +36,24 @@ export async function POST(request: NextRequest) {
       .single()
 
     if (profile?.stripe_customer_id) {
+      await assertCustomerOwner(stripe, profile.stripe_customer_id, user)
       customerId = profile.stripe_customer_id
       console.log('[v0] Found existing Stripe customer:', customerId)
     }
 
-    const hasUsedTrial = profile?.has_used_trial === true
+    let hasUsedTrial = profile?.has_used_trial === true
+    if (customerId) {
+      for await (const existing of stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 })) {
+        if (['active', 'trialing', 'past_due', 'unpaid', 'paused', 'incomplete'].includes(existing.status)) {
+          return NextResponse.json({ error: 'A subscription already exists. Manage it from Billing.' }, { status: 409 })
+        }
+        if (existing.trial_start || existing.status === 'canceled') hasUsedTrial = true
+      }
+    }
     console.log('[v0] has_used_trial:', hasUsedTrial)
 
     // Determine the base URL for redirects
-    const origin = request.headers.get('origin') || 'https://www.eqho-player.com'
+    const origin = CANONICAL_ORIGIN
     
     // Use the annual price ID from environment
     const priceId = process.env.STRIPE_PRICE_ID || PRO_PRICE_ID
@@ -51,7 +62,6 @@ export async function POST(request: NextRequest) {
     console.log('[v0]   STRIPE_PRICE_ID:', process.env.STRIPE_PRICE_ID ? 'SET' : 'NOT SET')
     console.log('[v0]   PRO_PRICE_ID fallback:', PRO_PRICE_ID || 'EMPTY')
     console.log('[v0]   Using price ID:', priceId)
-    console.log('[v0]   STRIPE_SECRET_KEY starts with:', process.env.STRIPE_SECRET_KEY?.substring(0, 7))
     
     if (!priceId || !priceId.startsWith('price_')) {
       console.error('[v0] ERROR: Invalid or missing STRIPE_PRICE_ID')
@@ -177,15 +187,6 @@ export async function POST(request: NextRequest) {
     })
 
     // Surface the precise Stripe error message to the client so it can be shown on the upgrade page.
-    const detail = stripeErr.message || stripeErr.raw?.message || 'Unknown error'
-    return NextResponse.json(
-      {
-        error: `Failed to create checkout session: ${detail}`,
-        stripeType: stripeErr.type || null,
-        stripeCode: stripeErr.code || null,
-        statusCode: stripeErr.statusCode || null,
-      },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Unable to start checkout. Please try again or contact support.' }, { status: 500 })
   }
 }

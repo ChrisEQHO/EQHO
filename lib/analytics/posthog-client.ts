@@ -46,7 +46,8 @@ export function debugAnalytics(message: string, detail?: Record<string, unknown>
 }
 
 function hasConfig(): boolean {
-  return Boolean(KEY && HOST)
+  if (!KEY || !HOST) return false
+  try { return new URL(HOST).protocol === "https:" } catch { return false }
 }
 
 /** True only where PostHog is allowed to initialise. */
@@ -65,7 +66,7 @@ export async function initPostHog(): Promise<PostHog | null> {
       "[analytics] NEXT_PUBLIC_POSTHOG_KEY or NEXT_PUBLIC_POSTHOG_HOST is not set; PostHog is disabled.",
     )
   }
-  if (!analyticsAllowed()) {
+  if (!analyticsAllowed() || !hasConsent()) {
     debugAnalytics("PostHog not initialised", {
       reason: process.env.NODE_ENV !== "production" ? process.env.NODE_ENV : "unconfigured",
       ...pick(getPlatformContext()),
@@ -77,6 +78,7 @@ export async function initPostHog(): Promise<PostHog | null> {
 
   initPromise = import("posthog-js")
     .then(({ default: posthog }) => {
+      if (!hasConsent()) { initPromise = null; return null }
       posthog.init(KEY as string, {
         api_host: HOST as string,
         autocapture: false,
@@ -85,6 +87,7 @@ export async function initPostHog(): Promise<PostHog | null> {
         disable_session_recording: true,
         person_profiles: "identified_only",
         persistence: "localStorage",
+        opt_out_capturing_by_default: !hasConsent(),
         session_recording: {
           maskAllInputs: true,
           maskTextSelector: "*",
@@ -115,10 +118,13 @@ function pick(ctx: ReturnType<typeof getPlatformContext>) {
 export function applyConsent(ph: PostHog | null = instance): void {
   if (!ph) return
   try {
+    ph.stopSessionRecording()
     if (hasConsent()) {
-      ph.startSessionRecording()
+      if (ph.has_opted_out_capturing()) ph.opt_in_capturing()
     } else {
-      ph.stopSessionRecording()
+      ph.opt_out_capturing()
+      identifiedKey = null
+      appOpenedSent = false
     }
   } catch {
     // never break the app over replay toggling
@@ -134,7 +140,7 @@ export function captureEvent(event: string, props?: Record<string, unknown>): vo
       initialised: Boolean(instance),
       ...pick(context),
     })
-    if (!instance) return
+    if (!instance || !hasConsent()) return
     instance.capture(event, {
       ...sanitizeProps(props),
       ...context,
@@ -146,7 +152,7 @@ export function captureEvent(event: string, props?: Record<string, unknown>): vo
 
 /** Send app_opened once per JS runtime (one app launch / browser page load). */
 export function trackAppOpened(): void {
-  if (appOpenedSent || !instance) return
+  if (appOpenedSent || !instance || !hasConsent()) return
   appOpenedSent = true
   captureEvent("app_opened")
 }
@@ -157,14 +163,14 @@ export function trackAppOpened(): void {
  * calls with the same values are ignored.
  */
 export function identifyUser(userId: string, subscriptionTier?: string | null): void {
-  if (!instance || !userId) return
+  if (!instance || !userId || !hasConsent()) return
   const key = `${userId}|${subscriptionTier ?? ""}`
   if (identifiedKey === key) return
   identifiedKey = key
   void anonymousUserId(userId).then((anonId) => {
     // Without Web Crypto we stay on PostHog's random anonymous id rather than
     // ever falling back to the raw user id.
-    if (!anonId || !instance || identifiedKey !== key) return
+    if (!anonId || !instance || !hasConsent() || identifiedKey !== key) return
     try {
       const { platform, native_app } = getPlatformContext()
       instance.identify(anonId, {
@@ -199,7 +205,7 @@ export function resetUser(): void {
  * refactor elsewhere.
  */
 export function groupClub(clubId?: string | null): void {
-  if (!instance || !clubId) return
+  if (!instance || !clubId || !hasConsent()) return
   try {
     instance.group("club", clubId)
   } catch {

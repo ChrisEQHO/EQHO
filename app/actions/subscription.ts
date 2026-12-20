@@ -1,6 +1,8 @@
 'use server'
 
 import { stripe } from '@/lib/stripe'
+import { assertCustomerOwner, getOwnedSubscription } from '@/lib/stripe-ownership'
+import { CANONICAL_ORIGIN } from '@/lib/utils/site-url'
 import { createClient } from '@/lib/supabase/server'
 import type { ProfileSubscription, SubscriptionStatus } from '@/lib/subscription-types'
 
@@ -37,8 +39,16 @@ export async function getSubscription(): Promise<ProfileSubscription | null> {
     }
   }
 
+  let cancelAtPeriodEnd = false
+  if (data.stripe_subscription_id) {
+    try {
+      const subscription = await getOwnedSubscription(stripe, data.stripe_subscription_id, user)
+      cancelAtPeriodEnd = subscription.cancel_at_period_end
+    } catch { /* show cached status if Stripe is unavailable */ }
+  }
   return {
     ...data,
+    cancel_at_period_end: cancelAtPeriodEnd,
     subscription_status: (data.subscription_status as SubscriptionStatus) || 'free',
   }
 }
@@ -68,8 +78,8 @@ export async function createCustomerPortalSession(): Promise<{ url: string | nul
       return { url: null, error: 'No active subscription found' }
     }
 
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 
-      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000')
+    await assertCustomerOwner(stripe, profile.stripe_customer_id, user)
+    const baseUrl = CANONICAL_ORIGIN
 
     const session = await stripe.billingPortal.sessions.create({
       customer: profile.stripe_customer_id,
@@ -108,6 +118,7 @@ export async function cancelSubscription(): Promise<{ success: boolean; error: s
       return { success: false, error: 'No active subscription found' }
     }
 
+    await getOwnedSubscription(stripe, profile.stripe_subscription_id, user)
     await stripe.subscriptions.update(profile.stripe_subscription_id, {
       cancel_at_period_end: true,
     })
@@ -144,6 +155,7 @@ export async function resumeSubscription(): Promise<{ success: boolean; error: s
       return { success: false, error: 'No subscription found' }
     }
 
+    await getOwnedSubscription(stripe, profile.stripe_subscription_id, user)
     await stripe.subscriptions.update(profile.stripe_subscription_id, {
       cancel_at_period_end: false,
     })

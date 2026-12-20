@@ -62,7 +62,7 @@ function CompleteSignupContent() {
       const accessAllowed = profile.subscription_status === 'trialing' || profile.subscription_status === 'active'
 
       if (accessAllowed) {
-        const trialEnd = profile.trial_end ? new Date(profile.trial_end) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+        const trialEnd = profile.trial_end ? new Date(profile.trial_end) : new Date(0)
         const daysRemaining = Math.max(0, Math.ceil((trialEnd.getTime() - Date.now()) / (1000 * 60 * 60 * 24)))
         
         return {
@@ -79,7 +79,6 @@ function CompleteSignupContent() {
   // Initial check
   useEffect(() => {
     console.log('[v0] /complete-signup loaded')
-    console.log('[v0] session_id:', sessionId)
 
     const initializeCheck = async () => {
       // If we have a session_id, we came from Stripe checkout
@@ -87,7 +86,6 @@ function CompleteSignupContent() {
       if (sessionId) {
         setViewState('finalizing')
         
-        console.log('[v0] Calling /api/verify-checkout with session_id:', sessionId)
         
         try {
           const response = await fetch('/api/verify-checkout', {
@@ -96,14 +94,14 @@ function CompleteSignupContent() {
             body: JSON.stringify({ sessionId }),
           })
 
+          if (response.status === 401) { router.replace('/login?next=' + encodeURIComponent('/complete-signup?session_id=' + sessionId)); return }
           const result = await response.json()
-          console.log('[v0] verify-checkout result:', result)
 
           if (result.success && result.profile) {
             // Profile updated successfully!
             const trialEnd = result.subscription?.trialEnd 
               ? new Date(result.subscription.trialEnd)
-              : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+              : new Date(0)
             const daysRemaining = Math.max(0, Math.ceil((trialEnd.getTime() - Date.now()) / (1000 * 60 * 60 * 24)))
             
             setSubscriptionData({
@@ -147,7 +145,7 @@ function CompleteSignupContent() {
     }
 
     initializeCheck()
-  }, [sessionId, checkSubscriptionStatus])
+  }, [sessionId, checkSubscriptionStatus, router])
 
   // Polling - check subscription status every 2 seconds for up to 20 seconds
   useEffect(() => {
@@ -188,8 +186,8 @@ function CompleteSignupContent() {
       return
     }
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters')
+    if (password.length < 12) {
+      setError('Password must be at least 12 characters')
       return
     }
 
@@ -240,29 +238,6 @@ function CompleteSignupContent() {
     }
 
     if (data.user) {
-      console.log('[v0] User created:', data.user.id, data.user.email)
-      
-      // Create profile via API
-      try {
-        const response = await fetch('/api/create-profile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: data.user.id,
-            email: data.user.email || email,
-          }),
-        })
-
-        const result = await response.json()
-        console.log('[v0] Create profile API result:', result)
-
-        if (!response.ok) {
-          console.error('[v0] Failed to create profile:', result.error)
-        }
-      } catch (apiError) {
-        console.error('[v0] API call error:', apiError)
-      }
-
       // Redirect to upgrade page to start subscription
       router.push('/upgrade')
     }

@@ -69,55 +69,25 @@ export async function runAccountDeletion(
     }
   }
 
-  // 3) Cancel Stripe subscription(s) BEFORE deletion so billing stops immediately.
-  //    Entirely best-effort: never block account removal on a billing error.
+  // Complete external cleanup before removing the account or billing references.
   let hadSubscription = false
   try {
     const { subscriptionId, customerId } = await deps.getStripeRefs(userId)
-
-    if (subscriptionId) {
-      hadSubscription = true
-      try {
-        await deps.cancelSubscription(subscriptionId)
-      } catch {
-        // Already-cancelled/nonexistent subscriptions throw — billing is stopped.
-      }
-    }
-
-    // Safety net: sweep the customer for any OTHER live subscriptions so the
-    // user cannot be left subscribed after deleting their account.
+    const ids = new Set<string>()
+    if (subscriptionId) ids.add(subscriptionId)
     if (customerId) {
-      try {
-        const extra = await deps.listCancellableSubscriptions(customerId)
-        for (const id of extra) {
-          if (id === subscriptionId) continue
-          hadSubscription = true
-          try {
-            await deps.cancelSubscription(id)
-          } catch {
-            // best-effort per subscription
-          }
-        }
-      } catch {
-        // could not list — nothing more we can safely do here
-      }
+      for (const id of await deps.listCancellableSubscriptions(customerId)) ids.add(id)
     }
+    hadSubscription = ids.size > 0
+    for (const id of ids) await deps.cancelSubscription(id)
   } catch {
-    // Never block account deletion on a Stripe error.
+    return { success: false, status: 503, error: 'We could not confirm billing cancellation. Please retry or contact support.' }
   }
-
-  // 4) Delete stored objects (best-effort).
   try {
     await deps.deleteStorageObjects(userId)
-  } catch {
-    // orphaned objects can be swept later; do not block deletion
-  }
-
-  // 5) Delete DB rows (best-effort — also cascades from the Auth-user deletion).
-  try {
     await deps.deleteUserRows(userId)
   } catch {
-    // cascade will still remove FK-linked rows when the Auth user is deleted
+    return { success: false, status: 503, error: 'Account cleanup is incomplete. Please retry or contact support.' }
   }
 
   // 6) Delete the Auth user LAST. This is the step that truly removes the

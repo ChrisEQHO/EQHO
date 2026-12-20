@@ -22,7 +22,7 @@ import {
   applyConsent,
   trackAppOpened,
 } from "@/lib/analytics/posthog-client"
-import { onConsentChange } from "@/lib/analytics/consent"
+import { hasConsent, onConsentChange } from "@/lib/analytics/consent"
 
 export function PostHogProvider() {
   const { profile } = useSubscription()
@@ -30,13 +30,21 @@ export function PostHogProvider() {
 
   useEffect(() => {
     let cancelled = false
-    let unsub = () => {}
-    void initPostHog().then((ph) => {
-      if (!ph || cancelled) return
-      trackAppOpened()
-      unsub = onConsentChange(() => applyConsent())
-      setReady(true)
-    })
+    const update = () => {
+      if (!hasConsent()) {
+        applyConsent()
+        setReady(false)
+        return
+      }
+      void initPostHog().then((ph) => {
+        if (!ph || cancelled || !hasConsent()) return
+        applyConsent(ph)
+        trackAppOpened()
+        setReady(true)
+      })
+    }
+    const unsub = onConsentChange(update)
+    update()
     return () => {
       cancelled = true
       unsub()

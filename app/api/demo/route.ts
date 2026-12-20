@@ -30,12 +30,12 @@ function toPublic(manifest: DemoManifest): PublicPayload {
   if (!manifest.enabled) return { enabled: false, playlists: [] }
   return {
     enabled: true,
-    playlists: manifest.playlists.map((p) => ({
+    playlists: manifest.playlists.map((p, playlistIndex) => ({
       id: p.id,
-      name: p.name,
-      tracks: p.tracks.map((t) => ({
+      name: `Demo Playlist ${playlistIndex + 1}`,
+      tracks: p.tracks.map((t, trackIndex) => ({
         id: t.id,
-        name: t.name,
+        name: `Demo Routine ${trackIndex + 1}`,
         durationSeconds: t.durationSeconds,
       })),
     })),

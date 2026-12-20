@@ -13,7 +13,7 @@
 
 export type ConsentValue = "granted" | "denied" | "unset"
 
-const STORAGE_KEY = "eqho_analytics_consent"
+const STORAGE_KEY = "eqho_analytics_consent_v2"
 
 type Listener = (value: ConsentValue) => void
 const listeners = new Set<Listener>()

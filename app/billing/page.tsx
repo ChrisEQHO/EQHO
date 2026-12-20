@@ -49,11 +49,7 @@ function BillingContent() {
       setProfile(data)
       setIsLoading(false)
       
-      // Check cancel status from Stripe if we have a subscription
-      if (data?.stripe_subscription_id) {
-        // We'll track this client-side for now
-        // The webhook will update the DB when subscription changes
-      }
+      setIsCancelPending(data?.cancel_at_period_end === true)
     }
     loadSubscription()
   }, [])
@@ -361,7 +357,7 @@ function BillingContent() {
                         </AlertDialogTitle>
                         <AlertDialogDescription style={{ color: 'var(--eqho-text-secondary)' }}>
                           You&apos;ll still have access to EQHO Player features until the end of your current billing period. 
-                          After that, you&apos;ll be downgraded to the free plan.
+                          After that, you&apos;ll need to resubscribe to regain access to the player.
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>

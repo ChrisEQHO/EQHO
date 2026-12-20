@@ -1,171 +1,62 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { stripe } from '@/lib/stripe'
 import { getSupabaseAdmin } from '@/lib/supabase/admin'
+import { createClient } from '@/lib/supabase/server'
+import { resolveUserFromRequest } from '@/lib/entitlement-server'
+import { getSubscriptionPeriodEndDate } from '@/lib/stripe-shape'
 
 export async function POST(request: NextRequest) {
   try {
-    const { sessionId } = await request.json()
-
-    console.log('[VERIFY-CHECKOUT] Called with session_id:', sessionId)
-
-    if (!sessionId) {
-      return NextResponse.json({ error: 'Missing session_id' }, { status: 400 })
+    const supabase = await createClient()
+    if (!supabase) return NextResponse.json({ error: 'Service unavailable' }, { status: 503 })
+    const user = await resolveUserFromRequest(request, supabase)
+    if (!user) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
+    const { sessionId } = await request.json().catch(() => ({}))
+    if (typeof sessionId !== 'string' || !sessionId.startsWith('cs_') || sessionId.length > 255) {
+      return NextResponse.json({ error: 'Invalid checkout session' }, { status: 400 })
     }
 
-    const supabaseAdmin = getSupabaseAdmin()
-
-    // Fetch the checkout session directly from Stripe
-    console.log('[VERIFY-CHECKOUT] Fetching checkout session from Stripe...')
-    const session = await stripe.checkout.sessions.retrieve(sessionId, {
-      expand: ['subscription', 'customer']
-    })
-
-    console.log('[VERIFY-CHECKOUT] Session retrieved:')
-    console.log('[VERIFY-CHECKOUT]   livemode:', session.livemode)
-    console.log('[VERIFY-CHECKOUT]   payment_status:', session.payment_status)
-    console.log('[VERIFY-CHECKOUT]   status:', session.status)
-    console.log('[VERIFY-CHECKOUT]   client_reference_id:', session.client_reference_id)
-    console.log('[VERIFY-CHECKOUT]   customer:', session.customer)
-    console.log('[VERIFY-CHECKOUT]   customer_email:', session.customer_email)
-    console.log('[VERIFY-CHECKOUT]   customer_details?.email:', session.customer_details?.email)
-    console.log('[VERIFY-CHECKOUT]   subscription:', session.subscription)
-    console.log('[VERIFY-CHECKOUT]   STRIPE_SECRET_KEY starts with:', process.env.STRIPE_SECRET_KEY?.substring(0, 7))
-
-    // Check if payment was successful
-    if (session.status !== 'complete') {
-      console.log('[VERIFY-CHECKOUT] Session not complete, status:', session.status)
-      return NextResponse.json({ 
-        success: false, 
-        error: 'Checkout session not complete',
-        status: session.status 
-      })
+    const session = await stripe.checkout.sessions.retrieve(sessionId, { expand: ['subscription'] })
+    if (session.client_reference_id !== user.id || (session.metadata?.supabase_user_id && session.metadata.supabase_user_id !== user.id)) {
+      return NextResponse.json({ error: 'Checkout session not found' }, { status: 404 })
     }
-
-    // Get user ID and subscription details
-    const userId = session.client_reference_id
-    const customerId = typeof session.customer === 'string' 
-      ? session.customer 
-      : session.customer?.id
-    const customerEmail = session.customer_details?.email || session.customer_email
-    
-    // Get subscription details
-    const subscription = session.subscription as any
-    const subscriptionId = typeof subscription === 'string' ? subscription : subscription?.id
-    const subscriptionStatus = typeof subscription === 'object' ? subscription?.status : 'trialing'
-    const trialEnd = typeof subscription === 'object' && subscription?.trial_end
-      ? new Date(subscription.trial_end * 1000).toISOString()
-      : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
-
-    console.log('[VERIFY-CHECKOUT] Extracted data:')
-    console.log('[VERIFY-CHECKOUT]   userId:', userId)
-    console.log('[VERIFY-CHECKOUT]   customerId:', customerId)
-    console.log('[VERIFY-CHECKOUT]   customerEmail:', customerEmail)
-    console.log('[VERIFY-CHECKOUT]   subscriptionId:', subscriptionId)
-    console.log('[VERIFY-CHECKOUT]   subscriptionStatus:', subscriptionStatus)
-    console.log('[VERIFY-CHECKOUT]   trialEnd:', trialEnd)
-
-    if (!userId && !customerEmail) {
-      return NextResponse.json({ 
-        error: 'No user identifier found in checkout session' 
-      }, { status: 400 })
+    const sub = session.subscription
+    const customerId = typeof session.customer === 'string' ? session.customer : session.customer?.id
+    if (session.mode !== 'subscription' || session.status !== 'complete' ||
+      !['paid', 'no_payment_required'].includes(session.payment_status) ||
+      !sub || typeof sub === 'string' || !customerId ||
+      (typeof sub.customer === 'string' ? sub.customer : sub.customer.id) !== customerId ||
+      (sub.metadata.supabase_user_id && sub.metadata.supabase_user_id !== user.id) ||
+      !['active', 'trialing'].includes(sub.status)) {
+      return NextResponse.json({ success: false, error: 'Subscription is not ready' }, { status: 409 })
     }
-
-    // Profile data to write. ALWAYS include email so the row never has a null
-    // email after a Stripe checkout (this was the cause of "Profile Email: null").
-    const profileData = {
+    const trialEnd = sub.trial_end ? new Date(sub.trial_end * 1000).toISOString() : null
+    const periodEnd = getSubscriptionPeriodEndDate(sub)?.toISOString() ?? null
+    if (sub.status === 'trialing' && (!trialEnd || Date.parse(trialEnd) <= Date.now())) {
+      return NextResponse.json({ success: false, error: 'Subscription is not ready' }, { status: 409 })
+    }
+    const admin = getSupabaseAdmin()
+    const { error } = await admin.from('profiles').upsert({
+      id: user.id,
+      ...(user.email ? { email: user.email.toLowerCase() } : {}),
       plan: 'pro',
-      subscription_status: subscriptionStatus || 'trialing',
-      trial_active: subscriptionStatus === 'trialing',
+      subscription_status: sub.status,
+      trial_active: sub.status === 'trialing',
       trial_end: trialEnd,
+      current_period_end: periodEnd,
       stripe_customer_id: customerId,
-      stripe_subscription_id: subscriptionId,
-      ...(customerEmail ? { email: customerEmail.toLowerCase() } : {}),
-    }
-
-    console.log('[VERIFY-CHECKOUT] Profile data to write:', profileData)
-
-    let profileUpdated = false
-    let updatedProfile = null
-
-    // Upsert the profile keyed by the auth user id (profiles.id = auth.users.id).
-    if (userId) {
-      console.log('[VERIFY-CHECKOUT] Upserting profile by id:', userId)
-
-      const { data, error } = await supabaseAdmin
-        .from('profiles')
-        .upsert(
-          {
-            id: userId,
-            ...profileData,
-          },
-          { onConflict: 'id' }
-        )
-        .select()
-        .single()
-
-      if (error) {
-        console.error('[VERIFY-CHECKOUT] Upsert error:', error.message, error.details, error.hint)
-      } else {
-        console.log('[VERIFY-CHECKOUT] Profile upserted:', data)
-        profileUpdated = true
-        updatedProfile = data
-      }
-    }
-
-    // If no userId or update failed, try by email
-    if (!profileUpdated && customerEmail) {
-      console.log('[VERIFY-CHECKOUT] Looking up profile by email:', customerEmail)
-      
-      const { data: profileByEmail } = await supabaseAdmin
-        .from('profiles')
-        .select('id, email, subscription_status')
-        .ilike('email', customerEmail)
-        .single()
-
-      console.log('[VERIFY-CHECKOUT] Profile by email:', profileByEmail)
-
-      if (profileByEmail) {
-        const { data, error } = await supabaseAdmin
-          .from('profiles')
-          .update(profileData)
-          .eq('id', profileByEmail.id)
-          .select()
-          .single()
-
-        if (error) {
-          console.error('[VERIFY-CHECKOUT] Update by email error:', error.message)
-        } else {
-          console.log('[VERIFY-CHECKOUT] Profile updated by email:', data)
-          profileUpdated = true
-          updatedProfile = data
-        }
-      }
-    }
-
-    if (!profileUpdated) {
-      console.error('[VERIFY-CHECKOUT] Failed to update profile')
-      return NextResponse.json({ 
-        success: false, 
-        error: 'Could not find or update profile',
-        userId,
-        customerEmail
-      }, { status: 500 })
-    }
-
-    console.log('[VERIFY-CHECKOUT] Success!')
-    return NextResponse.json({ 
-      success: true, 
-      profile: updatedProfile,
-      subscription: {
-        status: subscriptionStatus,
-        trialEnd,
-      }
+      stripe_subscription_id: sub.id,
+      has_used_trial: true,
+      cancel_at_period_end: sub.cancel_at_period_end,
+    }, { onConflict: 'id' })
+    if (error) throw error
+    return NextResponse.json({
+      success: true,
+      profile: { email: user.email ?? '' },
+      subscription: { status: sub.status, trialEnd },
     })
-
-  } catch (error) {
-    console.error('[VERIFY-CHECKOUT] Error:', error)
-    return NextResponse.json({ 
-      error: error instanceof Error ? error.message : 'Internal server error' 
-    }, { status: 500 })
+  } catch {
+    console.error('[verify-checkout] Verification failed')
+    return NextResponse.json({ error: 'Unable to verify checkout' }, { status: 500 })
   }
 }

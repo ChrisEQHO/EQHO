@@ -312,8 +312,7 @@ export default function FeaturesPage() {
               </h2>
               <p className="mx-auto mt-3 max-w-xl text-pretty leading-relaxed text-[#94a3b8]">
                 The demo resets each time and doesn’t save. Create a free account to build your own
-                playlists, push them to the cloud and use them in your training sessions — free to use
-                until 1 October 2026, no card required.
+                playlists, sync them to the cloud and use them in your training sessions. See the current offer below.
               </p>
               <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
                 <PrimaryCta className="w-full sm:w-auto" label={offer.cta} hardNav />

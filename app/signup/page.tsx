@@ -34,8 +34,8 @@ export default function SignupPage() {
       return
     }
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters')
+    if (password.length < 12) {
+      setError('Password must be at least 12 characters')
       return
     }
 
@@ -77,15 +77,6 @@ export default function SignupPage() {
       return
     }
 
-    // Full, explicit log of the signUp result for debugging.
-    console.log('[v0] signUp full response:', JSON.stringify({ data, error: authError }, null, 2))
-    console.log('[v0] signUp summary:', {
-      userId: data?.user?.id,
-      identities: data?.user?.identities?.length,
-      hasSession: !!data?.session,
-      error: authError?.message,
-    })
-
     if (authError) {
       console.error('[v0] signUp returned error:', authError.message, authError)
       // Explicit duplicate-email error from Supabase
@@ -110,32 +101,6 @@ export default function SignupPage() {
     }
 
     if (data?.user) {
-      console.log('[v0] User created via signup:', data.user.id, data.user.email)
-
-      // Profile creation is BEST-EFFORT and must NEVER block navigation to the
-      // success page or leave the button spinning. All calls go through apiFetch
-      // so the mobile static export targets the deployed HTTPS backend (a
-      // relative /api call would hit the WebView origin and fail).
-      //
-      // create-profile takes the new user's id/email in the body and uses the
-      // service role server-side, so it works even though an email-confirmation
-      // signup returns NO active session yet.
-      try {
-        const response = await apiFetch('/api/create-profile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: data.user.id,
-            email: data.user.email || email,
-            fullName: fullName,
-          }),
-        })
-        const result = await response.json().catch(() => null)
-        console.log('[v0] Create profile API result:', result)
-      } catch (apiError) {
-        console.error('[v0] Profile creation API error (non-fatal):', apiError)
-      }
-
       // ensure-profile derives the user from the session, so it only works when a
       // session already exists (e.g. email confirmation disabled). With email
       // confirmation there is no session yet — skip it; the login flow ensures
@@ -143,8 +108,7 @@ export default function SignupPage() {
       if (data.session) {
         try {
           const ensureRes = await apiFetch('/api/ensure-profile', { method: 'POST' })
-          const ensureJson = await ensureRes.json().catch(() => null)
-          console.log('[v0] signup ensure-profile result:', ensureJson)
+          if (!ensureRes.ok) console.warn('Profile setup deferred')
         } catch (ensureErr) {
           console.error('[v0] signup ensure-profile error (non-fatal):', ensureErr)
       }
@@ -160,7 +124,7 @@ export default function SignupPage() {
     }
 
     // No error was returned, but no user was created either. Never show success.
-    console.error('[v0] signUp returned neither a user nor an error. Not redirecting.', data)
+    console.error('[v0] signUp returned neither a user nor an error. Not redirecting.')
     setError('We could not create your account. Please try again.')
     setLoading(false)
   }
@@ -249,12 +213,14 @@ export default function SignupPage() {
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Create a password"
+                  placeholder="At least 12 characters"
+                  minLength={12}
                   required
                   className="w-full pl-11 pr-11 py-3 bg-[#0a1020] border border-white/10 rounded-xl text-white placeholder:text-[#7c8596] focus:outline-none focus:border-[#ff4fa3]/50 focus:ring-1 focus:ring-[#ff4fa3]/50 transition"
                 />
                 <button
                   type="button"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7c8596] hover:text-[#cbd5e1] transition"
                 >
@@ -279,6 +245,7 @@ export default function SignupPage() {
                 />
                 <button
                   type="button"
+                  aria-label={showConfirmPassword ? 'Hide confirmation password' : 'Show confirmation password'}
                   onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7c8596] hover:text-[#cbd5e1] transition"
                 >

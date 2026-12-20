@@ -68,7 +68,6 @@ export async function POST(request: NextRequest) {
   console.log('[WEBHOOK] Event type:', event.type)
   console.log('[WEBHOOK] Event id:', event.id)
   console.log('[WEBHOOK] Event livemode:', event.livemode)
-  console.log('[WEBHOOK] STRIPE_SECRET_KEY starts with:', process.env.STRIPE_SECRET_KEY?.substring(0, 7))
 
   try {
     switch (event.type) {
@@ -147,206 +146,41 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session, eventId
     await handleStorePurchaseCompleted(session)
     return
   }
-  console.log('[WEBHOOK] session.customer:', session.customer)
-  console.log('[WEBHOOK] session.customer_email:', session.customer_email)
-  console.log('[WEBHOOK] session.customer_details?.email:', session.customer_details?.email)
-  console.log('[WEBHOOK] session.client_reference_id:', session.client_reference_id)
-  console.log('[WEBHOOK] session.subscription:', session.subscription)
-  console.log('[WEBHOOK] session.metadata:', JSON.stringify(session.metadata))
-  
-  // Get the Supabase user ID from client_reference_id
+  if (session.mode !== 'subscription') return
+  if (session.status !== 'complete' || !['paid', 'no_payment_required'].includes(session.payment_status)) return
   const userId = session.client_reference_id || session.metadata?.supabase_user_id
-  const customerId = session.customer as string
-  const subscriptionId = session.subscription as string
-  
-  // Retrieve full customer from Stripe for email
-  let customerEmail = session.customer_details?.email || session.customer_email
-  
-  if (!customerEmail && customerId) {
-    console.log('[WEBHOOK] Fetching customer from Stripe for email...')
-    try {
-      const customer = await stripe.customers.retrieve(customerId)
-      if (customer && !customer.deleted) {
-        customerEmail = (customer as Stripe.Customer).email ?? null
-        console.log('[WEBHOOK] Got email from Stripe customer:', customerEmail)
-      }
-    } catch (err) {
-      console.error('[WEBHOOK] Error fetching customer:', err)
-    }
+  const customerId = typeof session.customer === 'string' ? session.customer : session.customer?.id
+  const subscriptionId = typeof session.subscription === 'string' ? session.subscription : session.subscription?.id
+  if (!userId || !customerId || !subscriptionId ||
+    (session.metadata?.supabase_user_id && session.metadata.supabase_user_id !== userId)) {
+    throw new Error('Subscription checkout has no verified account mapping')
   }
-  
-  console.log('[WEBHOOK] Final values:')
-  console.log('[WEBHOOK]   userId:', userId)
-  console.log('[WEBHOOK]   customerId:', customerId)
-  console.log('[WEBHOOK]   subscriptionId:', subscriptionId)
-  console.log('[WEBHOOK]   customerEmail:', customerEmail)
-
-  // Initialize subscription data with defaults.
-  // Fallback trial length MUST be 30 days to match the checkout session's
-  // trial_period_days and the "30-day free trial" wording used site-wide.
-  // (Real values from Stripe override these below when available.)
-  let subscriptionStatus = 'trialing'
-  let trialStart = new Date()
-  let trialEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
-  let currentPeriodEnd = trialEnd
-
-  // Try to fetch subscription details from Stripe (if subscription exists)
-  if (subscriptionId) {
-    console.log('[WEBHOOK] Fetching subscription from Stripe:', subscriptionId)
-    try {
-      const subscription = await stripe.subscriptions.retrieve(subscriptionId)
-      
-      console.log('[WEBHOOK] Subscription details:')
-      console.log('[WEBHOOK]   status:', subscription.status)
-      console.log('[WEBHOOK]   trial_start:', subscription.trial_start ? new Date(subscription.trial_start * 1000).toISOString() : 'none')
-      console.log('[WEBHOOK]   trial_end:', subscription.trial_end ? new Date(subscription.trial_end * 1000).toISOString() : 'none')
-      console.log('[WEBHOOK]   current_period_end:', getSubscriptionPeriodEndDate(subscription)?.toISOString() ?? 'none')
-
-      // Use actual subscription data
-      subscriptionStatus = subscription.status
-      trialStart = subscription.trial_start 
-        ? new Date(subscription.trial_start * 1000)
-        : new Date()
-      trialEnd = subscription.trial_end 
-        ? new Date(subscription.trial_end * 1000)
-        : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
-      currentPeriodEnd = getSubscriptionPeriodEndDate(subscription) ?? trialEnd
-    } catch (subError) {
-      console.log('[WEBHOOK] WARNING: Could not retrieve subscription:', subError instanceof Error ? subError.message : subError)
-      console.log('[WEBHOOK] Using default trial values instead')
-      // Continue with default values - don't throw
-    }
-  } else {
-    console.log('[WEBHOOK] No subscription ID in checkout session, using default trial values')
+  if (await isDuplicateEvent(userId, eventId)) return
+  const subscription = await stripe.subscriptions.retrieve(subscriptionId)
+  if ((typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id) !== customerId ||
+    (subscription.metadata.supabase_user_id && subscription.metadata.supabase_user_id !== userId)) {
+    throw new Error('Subscription checkout account mismatch')
   }
-
-  // Profile data to upsert. Once a subscription reaches trialing OR active the
-  // user has consumed their one free trial, so `has_used_trial` latches true and
-  // the checkout route will never grant another trial for this account.
-  const profileData = {
-    email: customerEmail?.toLowerCase(),
-    plan: 'pro',
-    subscription_status: subscriptionStatus,
-    trial_active: subscriptionStatus === 'trialing',
-    trial_start: trialStart.toISOString(),
-    trial_end: trialEnd.toISOString(),
-    has_used_trial: subscriptionStatus === 'trialing' || subscriptionStatus === 'active',
+  const { data: authData, error: authError } = await supabaseAdmin.auth.admin.getUserById(userId)
+  if (authError || !authData.user) throw new Error('Checkout account unavailable')
+  const isPro = ['trialing', 'active'].includes(subscription.status)
+  const { error } = await supabaseAdmin.from('profiles').upsert({
+    id: userId,
+    email: authData.user.email?.toLowerCase(),
+    plan: isPro ? 'pro' : 'none',
+    subscription_status: subscription.status,
+    trial_active: subscription.status === 'trialing',
+    trial_start: subscription.trial_start ? new Date(subscription.trial_start * 1000).toISOString() : null,
+    trial_end: subscription.trial_end ? new Date(subscription.trial_end * 1000).toISOString() : null,
+    ...(isPro || subscription.trial_start ? { has_used_trial: true } : {}),
     stripe_customer_id: customerId,
-    stripe_subscription_id: subscriptionId || null,
-    current_period_end: currentPeriodEnd.toISOString(),
-    cancel_at_period_end: false,
+    stripe_subscription_id: subscriptionId,
+    current_period_end: getSubscriptionPeriodEndDate(subscription)?.toISOString() ?? null,
+    cancel_at_period_end: subscription.cancel_at_period_end,
     last_stripe_event_id: eventId,
     updated_at: new Date().toISOString(),
-  }
-
-  console.log('[WEBHOOK] Profile data to write:', JSON.stringify(profileData, null, 2))
-
-  // Strategy: Try by userId first, then by email
-  let profileUpdated = false
-  
-  // 1. If we have userId (client_reference_id), try to update/create by ID
-  if (userId) {
-    console.log('[WEBHOOK] Attempting to find profile by userId:', userId)
-    
-    const { data: existingProfile, error: fetchError } = await supabaseAdmin
-      .from('profiles')
-      .select('id, email')
-      .eq('id', userId)
-      .single()
-
-    console.log('[WEBHOOK] Profile lookup by id result:', existingProfile, 'error:', fetchError?.message)
-
-    if (existingProfile) {
-      // UPDATE existing profile
-      console.log('[WEBHOOK] Updating existing profile for user:', userId)
-      const { data: updateData, error: updateError } = await supabaseAdmin
-        .from('profiles')
-        .update(profileData)
-        .eq('id', userId)
-        .select()
-
-      if (updateError) {
-        console.error('[WEBHOOK] ERROR updating profile:', updateError.message, updateError.details, updateError.hint)
-      } else {
-        console.log('[WEBHOOK] SUCCESS: Profile updated:', JSON.stringify(updateData))
-        profileUpdated = true
-      }
-    } else {
-      // CREATE new profile with this userId
-      console.log('[WEBHOOK] Creating new profile for user:', userId)
-      const { data: insertData, error: insertError } = await supabaseAdmin
-        .from('profiles')
-        .insert({
-          id: userId,
-          ...profileData,
-          full_name: '',
-          created_at: new Date().toISOString(),
-        })
-        .select()
-
-      if (insertError) {
-        console.error('[WEBHOOK] ERROR creating profile:', insertError.message, insertError.details, insertError.hint)
-      } else {
-        console.log('[WEBHOOK] SUCCESS: Profile created:', JSON.stringify(insertData))
-        profileUpdated = true
-      }
-    }
-  }
-  
-  // 2. If no userId or update failed, try by email
-  if (!profileUpdated && customerEmail) {
-    console.log('[WEBHOOK] Attempting to find profile by email:', customerEmail)
-    
-    const { data: profileByEmail, error: emailFetchError } = await supabaseAdmin
-      .from('profiles')
-      .select('id, email')
-      .ilike('email', customerEmail)
-      .single()
-
-    console.log('[WEBHOOK] Profile lookup by email result:', profileByEmail, 'error:', emailFetchError?.message)
-
-    if (profileByEmail) {
-      // UPDATE existing profile by email
-      console.log('[WEBHOOK] Updating profile found by email, id:', profileByEmail.id)
-      const { data: updateData, error: updateError } = await supabaseAdmin
-        .from('profiles')
-        .update(profileData)
-        .eq('id', profileByEmail.id)
-        .select()
-
-      if (updateError) {
-        console.error('[WEBHOOK] ERROR updating profile by email:', updateError.message)
-      } else {
-        console.log('[WEBHOOK] SUCCESS: Profile updated by email:', JSON.stringify(updateData))
-        profileUpdated = true
-      }
-    } else {
-      // CREATE new profile with generated ID
-      console.log('[WEBHOOK] Creating new profile with email (no user id):', customerEmail)
-      const { data: insertData, error: insertError } = await supabaseAdmin
-        .from('profiles')
-        .insert({
-          id: crypto.randomUUID(),
-          ...profileData,
-          full_name: '',
-          created_at: new Date().toISOString(),
-        })
-        .select()
-
-      if (insertError) {
-        console.error('[WEBHOOK] ERROR creating profile by email:', insertError.message)
-      } else {
-        console.log('[WEBHOOK] SUCCESS: Profile created with email:', JSON.stringify(insertData))
-        profileUpdated = true
-      }
-    }
-  }
-
-  if (!profileUpdated) {
-    console.error('[WEBHOOK] FAILED: Could not update or create profile. No userId and no email available.')
-  }
-
-  console.log('[WEBHOOK] ========== CHECKOUT HANDLER COMPLETE ==========')
+  }, { onConflict: 'id' })
+  if (error) throw error
 }
 
 async function handleStorePurchaseCompleted(session: Stripe.Checkout.Session) {
@@ -451,7 +285,6 @@ async function handleSubscriptionUpdated(subscription: Stripe.Subscription, even
     .eq('stripe_customer_id', customerId)
     .single()
 
-  console.log('[WEBHOOK] Profile lookup by stripe_customer_id:', profile, 'error:', fetchError?.message)
 
   if (!profile) {
     console.log('[WEBHOOK] No profile found for customer:', customerId)
@@ -492,7 +325,6 @@ async function handleSubscriptionUpdated(subscription: Stripe.Subscription, even
     throw error
   }
 
-  console.log('[WEBHOOK] SUCCESS: Subscription updated:', JSON.stringify(updateData))
 
   // Server-side analytics: a subscription reaching trialing/active is the
   // authoritative "started" signal. Keyed by the internal profile id (never an
@@ -583,7 +415,6 @@ async function handleSubscriptionDeleted(subscription: Stripe.Subscription, even
     throw error
   }
 
-  console.log('[WEBHOOK] SUCCESS: Subscription canceled (grace until period end):', JSON.stringify(data))
 
   // Server-side analytics: authoritative cancellation signal, keyed by the
   // internal profile id. Idempotent per Stripe event via isDuplicateEvent

@@ -101,7 +101,7 @@ describe('runAccountDeletion — Stripe cancellation', () => {
     expect(cancelSubscription).toHaveBeenCalledTimes(2)
   })
 
-  it('still deletes the account when Stripe cancellation throws (best-effort)', async () => {
+  it('preserves the account when Stripe cancellation cannot be confirmed', async () => {
     const { deps } = makeDeps({
       getStripeRefs: vi.fn(async () => ({ subscriptionId: 'sub_1', customerId: 'cus_1' })),
       cancelSubscription: vi.fn(async () => {
@@ -110,8 +110,8 @@ describe('runAccountDeletion — Stripe cancellation', () => {
     })
     const result = await runAccountDeletion(deps)
 
-    expect(result.success).toBe(true)
-    expect(deps.deleteAuthUser).toHaveBeenCalledWith(USER_ID)
+    expect(result.success).toBe(false)
+    expect(deps.deleteAuthUser).not.toHaveBeenCalled()
   })
 })
 
@@ -154,15 +154,15 @@ describe('runAccountDeletion — deletion & ordering', () => {
     expect(deps.captureAccountDeleted).toHaveBeenCalledWith(USER_ID, false)
   })
 
-  it('still deletes the account when storage cleanup throws (best-effort)', async () => {
+  it('preserves the account when storage cleanup fails', async () => {
     const { deps } = makeDeps({
       deleteStorageObjects: vi.fn(async () => {
         throw new Error('r2 down')
       }),
     })
     const result = await runAccountDeletion(deps)
-    expect(result.success).toBe(true)
-    expect(deps.deleteAuthUser).toHaveBeenCalledWith(USER_ID)
+    expect(result.success).toBe(false)
+    expect(deps.deleteAuthUser).not.toHaveBeenCalled()
   })
 })
 
