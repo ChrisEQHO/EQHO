@@ -149,7 +149,7 @@ export default function RootLayout({
           {/* Web + Capacitor builds; the provider gates itself (production, env vars, not tests/preview). */}
           <PostHogProvider />
         </SubscriptionProvider>
-        {process.env.NODE_ENV === 'production' && !isMobileBuild && <ConsentBanner />}
+        {process.env.NODE_ENV === 'production' && <ConsentBanner />}
         {process.env.NODE_ENV === 'production' && !isMobileBuild && <Analytics />}
         {process.env.NODE_ENV === 'production' && !isMobileBuild && <SpeedInsights />}
       </body>
