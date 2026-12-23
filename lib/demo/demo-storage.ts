@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import 'server-only'
 import {
   S3Client,
@@ -77,8 +78,8 @@ export type PublicDemoManifest = DemoManifest
 // R2 client (mirrors lib/r2-admin.ts; read at request time).
 // ---------------------------------------------------------------------------
 function getR2Config() {
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY
+  const accessKeyId = getProtectedEnv('R2_ACCESS_KEY_ID')
+  const secretAccessKey = getProtectedEnv('R2_SECRET_ACCESS_KEY')
   const accountId = process.env.R2_ACCOUNT_ID
   const bucketName = process.env.R2_BUCKET_NAME
   const endpoint =
@@ -602,3 +603,4 @@ export async function getDemoAudioStream(
     return null
   }
 }
+

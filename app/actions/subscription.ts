@@ -1,8 +1,9 @@
 'use server'
 
 import { stripe } from '@/lib/stripe'
+import { resolvePortalConfiguration } from '@/lib/billing-portal'
 import { assertCustomerOwner, getOwnedSubscription } from '@/lib/stripe-ownership'
-import { CANONICAL_ORIGIN } from '@/lib/utils/site-url'
+import { getSiteOrigin } from '@/lib/utils/site-url'
 import { createClient } from '@/lib/supabase/server'
 import type { ProfileSubscription, SubscriptionStatus } from '@/lib/subscription-types'
 
@@ -18,7 +19,7 @@ export async function getSubscription(): Promise<ProfileSubscription | null> {
 
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, stripe_customer_id, subscription_status, stripe_subscription_id, trial_end, current_period_end')
+    .select('id, stripe_customer_id, subscription_status, stripe_subscription_id, trial_end, current_period_end, cancel_at_period_end')
     .eq('id', user.id)
     .single()
 
@@ -39,7 +40,7 @@ export async function getSubscription(): Promise<ProfileSubscription | null> {
     }
   }
 
-  let cancelAtPeriodEnd = false
+  let cancelAtPeriodEnd = data.cancel_at_period_end === true
   if (data.stripe_subscription_id) {
     try {
       const subscription = await getOwnedSubscription(stripe, data.stripe_subscription_id, user)
@@ -79,10 +80,11 @@ export async function createCustomerPortalSession(): Promise<{ url: string | nul
     }
 
     await assertCustomerOwner(stripe, profile.stripe_customer_id, user)
-    const baseUrl = CANONICAL_ORIGIN
+    const baseUrl = getSiteOrigin()
 
     const session = await stripe.billingPortal.sessions.create({
       customer: profile.stripe_customer_id,
+      configuration: await resolvePortalConfiguration(stripe),
       return_url: `${baseUrl}/billing`,
     })
 
@@ -166,3 +168,4 @@ export async function resumeSubscription(): Promise<{ success: boolean; error: s
     return { success: false, error: 'Failed to resume subscription' }
   }
 }
+

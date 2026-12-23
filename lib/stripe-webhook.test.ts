@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+vi.mock('server-only', () => ({}))
 const mock = vi.hoisted(() => ({
   constructEvent: vi.fn(), retrieve: vi.fn(), lookup: vi.fn(), update: vi.fn(), filters: vi.fn(), result: vi.fn(),
 }))
@@ -66,3 +67,4 @@ describe('Stripe lifecycle webhook reconciliation', () => {
     expect(mock.retrieve).not.toHaveBeenCalled()
   })
 })
+

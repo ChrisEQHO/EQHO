@@ -1,5 +1,7 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextResponse } from 'next/server'
 import { Resend } from 'resend'
+import { consumeFormQuota, formIp } from '@/lib/form-rate-limit'
 import { getSupabaseAdmin } from '@/lib/supabase/admin'
 
 // Resend requires a verified sending domain. Until eqho-player.com is verified,
@@ -76,6 +78,14 @@ export async function POST(request: Request) {
     )
   }
 
+  // Both IP and normalized email are limited across serverless instances.
+  for (const [scope, identity] of [['creator_ip', formIp(request)], ['creator_email', email]] as const) {
+    const quota = await consumeFormQuota(scope, identity)
+    if (quota !== 'allowed') return NextResponse.json({
+      ok: false, error: quota === 'limited' ? 'Too many enquiries. Please try again later.' : 'Enquiry service temporarily unavailable.',
+    }, { status: quota === 'limited' ? 429 : 503 })
+  }
+
   // Persist to Supabase if the table exists. This is best-effort: a missing
   // table (migration not yet applied) or any DB error must NOT fail the
   // enquiry — the email below is the reliable delivery channel.
@@ -95,7 +105,7 @@ export async function POST(request: Request) {
   }
 
   // Send the team notification. This is the authoritative success path.
-  const apiKey = process.env.RESEND_API_KEY
+  const apiKey = getProtectedEnv('RESEND_API_KEY')
   if (!apiKey) {
     return NextResponse.json(
       { ok: false, error: 'Email service is not configured.' },
@@ -151,3 +161,4 @@ export async function POST(request: Request) {
     )
   }
 }
+

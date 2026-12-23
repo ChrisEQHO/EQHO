@@ -54,27 +54,27 @@ describe('planLibrarySync', () => {
     expect(actions).toEqual([{ type: 'pull-replace', cloudId: 'c1', localId: 'l1' }])
   })
 
-  it('merges when both sides changed', () => {
+  it('holds concurrent edits for review', () => {
     const actions = planLibrarySync({
       locals: [{ id: 'l1', name: 'Comp', trackKeys: ['a', 'b', 'c'] }],
       clouds: [{ id: 'c1', name: 'Comp', updated_at: T1, trackKeys: ['a'] }],
       links: { l1: link('c1', ['a', 'b']) },
       canPush: true,
     })
-    expect(actions).toEqual([{ type: 'merge', cloudId: 'c1', localId: 'l1', baselineKeys: ['a', 'b'] }])
+    expect(actions).toEqual([{ type: 'review-conflict', cloudId: 'c1', localId: 'l1', reason: 'both-edited' }])
   })
 
-  it('removes a playlist deleted on another device, even with local edits', () => {
+  it('keeps local audio for review when a cloud playlist is missing', () => {
     const actions = planLibrarySync({
       locals: [{ id: 'l1', name: 'Comp', trackKeys: ['a', 'b', 'z'] }],
       clouds: [],
       links: { l1: link('c1', ['a', 'b']) },
       canPush: true,
     })
-    expect(actions).toEqual([{ type: 'remove-local', localId: 'l1' }])
+    expect(actions).toEqual([{ type: 'review-conflict', localId: 'l1', cloudId: 'c1', reason: 'cloud-missing' }])
   })
 
-  it('deletes from the cloud a playlist deleted on this device and does not pull it back', () => {
+  it('restores a missing device copy without deleting cloud audio', () => {
     const actions = planLibrarySync({
       locals: [{ id: 'l2', name: 'Other', trackKeys: ['x'] }],
       clouds: [
@@ -84,7 +84,7 @@ describe('planLibrarySync', () => {
       links: { l1: link('c1', ['a']), l2: link('c2', ['x'], 'Other') },
       canPush: true,
     })
-    expect(actions).toEqual([{ type: 'delete-cloud', localId: 'l1', cloudId: 'c1' }])
+    expect(actions).toEqual([{ type: 'drop-link', localId: 'l1' }, { type: 'pull-new', cloudId: 'c1' }])
   })
 
   it('treats every linked playlist disappearing at once as a storage reset, not a delete', () => {
@@ -101,6 +101,24 @@ describe('planLibrarySync', () => {
     expect(actions.filter((a) => a.type === 'pull-new').map((a) => 'cloudId' in a && a.cloudId)).toEqual(['c1', 'c2'])
   })
 
+  it('does not download a duplicate when a stale link shares a cloud ID with an active local', () => {
+    const actions = planLibrarySync({
+      locals: [{ id: 'l2', name: 'Comp', trackKeys: ['a'] }],
+      clouds: [{ id: 'c1', name: 'Comp', updated_at: T0, trackKeys: ['a'] }],
+      links: { l1: link('c1', ['a']), l2: link('c1', ['a']) },
+      canPush: true,
+    })
+    expect(actions).toEqual([{ type: 'drop-link', localId: 'l1' }])
+  })
+  it('holds concurrent edits for review even when the device cannot upload', () => {
+    const actions = planLibrarySync({
+      locals: [{ id: 'l1', name: 'Comp', trackKeys: ['a', 'b'] }],
+      clouds: [{ id: 'c1', name: 'Comp', updated_at: T1, trackKeys: ['a', 'c'] }],
+      links: { l1: link('c1', ['a']) },
+      canPush: false,
+    })
+    expect(actions).toEqual([{ type: 'review-conflict', cloudId: 'c1', localId: 'l1', reason: 'both-edited' }])
+  })
   it('pushes a new local playlist and pulls a new cloud playlist', () => {
     const actions = planLibrarySync({
       locals: [{ id: 'l9', name: 'Fresh', trackKeys: ['q'] }],
@@ -114,14 +132,14 @@ describe('planLibrarySync', () => {
     ])
   })
 
-  it('adopts an unlinked cloud copy with the same name instead of duplicating it', () => {
+  it('reviews unlinked same-name playlists rather than silently merging', () => {
     const actions = planLibrarySync({
       locals: [{ id: 'l1', name: 'Comp', trackKeys: ['a'] }],
       clouds: [{ id: 'c1', name: 'Comp', updated_at: T0, trackKeys: ['a', 'b'] }],
       links: {},
       canPush: true,
     })
-    expect(actions).toEqual([{ type: 'merge', cloudId: 'c1', localId: 'l1', baselineKeys: [] }])
+    expect(actions).toEqual([{ type: 'review-conflict', cloudId: 'c1', localId: 'l1', reason: 'legacy-name-match' }])
   })
 
   it('never pushes or deletes from a read-only device', () => {
@@ -134,7 +152,7 @@ describe('planLibrarySync', () => {
       links: { l1: link('c1', ['a', 'b']), l2: link('c2', ['x'], 'Gone here') },
       canPush: false,
     })
-    expect(actions).toEqual([{ type: 'drop-link', localId: 'l2' }])
+    expect(actions).toEqual([{ type: 'drop-link', localId: 'l2' }, { type: 'pull-new', cloudId: 'c2' }])
   })
 })
 

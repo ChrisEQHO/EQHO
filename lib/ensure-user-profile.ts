@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { createClient } from '@supabase/supabase-js'
 
 /**
@@ -6,7 +7,7 @@ import { createClient } from '@supabase/supabase-js'
  */
 function getAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const serviceKey = getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY')
 
   if (!url || !serviceKey) {
     console.error('[v0][ensureUserProfile] Missing Supabase env vars', {
@@ -123,3 +124,4 @@ export async function ensureUserProfile(params: {
   console.log('[v0][ensureUserProfile] Created default free profile for:', userId)
   return { ok: true, action: 'created', profile: inserted }
 }
+

@@ -1,12 +1,35 @@
 import { readFileSync } from 'node:fs'
+import { QA_DATABASE_URL, matchesQaRole, selectQaServiceKey } from './lib/qa-db-credentials.mjs'
 
 const packageVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version ?? ''
 const commitSha = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || '').slice(0, 7)
+
+// Only the exact audit preview branch may use these QA-only integrations.
+const auditQA = process.env.VERCEL_ENV === 'preview'
+  && process.env.VERCEL_GIT_COMMIT_REF === 'fix/audit-hardening-preview-dec20'
+
+if (!auditQA && process.env.NEXT_PUBLIC_SUPABASE_URL === QA_DATABASE_URL) {
+  throw new Error('QA database must never be deployed outside its audit branch.')
+}
+if (auditQA) {
+  const issues = []
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL !== QA_DATABASE_URL) {
+    issues.push('NEXT_PUBLIC_SUPABASE_URL must equal the QA database URL')
+  }
+  if (!matchesQaRole(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, 'anon')) {
+    issues.push('NEXT_PUBLIC_SUPABASE_ANON_KEY is missing or is not the QA legacy anon key')
+  }
+  if (!selectQaServiceKey(process.env.EQHO_QA_SUPABASE_SERVICE_ROLE_KEY, process.env.SUPABASE_SERVICE_ROLE_KEY)) {
+    issues.push('EQHO_QA_SUPABASE_SERVICE_ROLE_KEY (or the branch-specific SUPABASE_SERVICE_ROLE_KEY) is missing or is not the QA legacy service_role key')
+  }
+  if (issues.length) throw new Error('Audit preview blocked: ' + issues.join('; '))
+}
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // Non-secret build identifiers shown in Settings > Help > Diagnostics.
   env: {
+    NEXT_PUBLIC_EQHO_AUDIT_QA: auditQA ? '1' : '0',
     NEXT_PUBLIC_APP_VERSION: packageVersion,
     NEXT_PUBLIC_BUILD_NUMBER: process.env.BUILD_NUMBER || process.env.GITHUB_RUN_NUMBER || '',
     NEXT_PUBLIC_WEB_BUNDLE_VERSION: commitSha || `local-${new Date().toISOString().slice(0, 10)}`,
@@ -53,3 +76,4 @@ const nextConfig = {
 }
 
 export default nextConfig
+

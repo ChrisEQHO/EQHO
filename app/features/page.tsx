@@ -477,7 +477,7 @@ export default function FeaturesPage() {
               <div className="grid grid-cols-2 gap-4">
                 <ControlTile icon={<Timer className="h-5 w-5 text-[#ff8a00]" />} title="Gap between routines" body="Give athletes a set number of seconds before the next track." />
                 <ControlTile icon={<Repeat className="h-5 w-5 text-[#ff8a00]" />} title="Repeats" body="Run a routine as many times as the session needs." />
-                <ControlTile icon={<SlidersHorizontal className="h-5 w-5 text-[#ff8a00]" />} title="Back-to-back" body="Flow from one routine straight into the next." />
+                <ControlTile icon={<SlidersHorizontal className="h-5 w-5 text-[#ff8a00]" />} title="Back-to-back" body="Play each routine twice before moving on. Set the gap separately." />
                 <ControlTile icon={<Volume2 className="h-5 w-5 text-[#ff8a00]" />} title="Volume & scrub" body="Adjust volume and scrub the waveform from the panel." />
               </div>
             </div>

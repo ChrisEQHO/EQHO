@@ -762,12 +762,12 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
   // "EQHO Cloud" area is hidden (it requires login and touches customer data).
   const sidebarItems = (
     [
-      { icon: Home, page: "player", color: "pink" },
-      { icon: ListMusic, page: "playlists", color: "pink" },
-      { icon: Cloud, page: "cloud", color: "pink" },
-      { icon: Settings, page: "settings", color: "pink" },
-      { icon: HelpCircle, page: "help", color: "pink" },
-      { icon: Mail, page: "contact", color: "pink" },
+      { icon: Home, page: "player", label: "Player", color: "pink" },
+      { icon: ListMusic, page: "playlists", label: "Playlists", color: "pink" },
+      { icon: Cloud, page: "cloud", label: "Cloud", color: "pink" },
+      { icon: Settings, page: "settings", label: "Settings", color: "pink" },
+      { icon: HelpCircle, page: "help", label: "Help", color: "pink" },
+      { icon: Mail, page: "contact", label: "Contact", color: "pink" },
     ] as const
   ).filter((item) => !(demoMode && item.page === "cloud"));
 
@@ -3075,7 +3075,7 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
     setCloudSaveSuccess(false);
     setCloudSaveMessage(`Deleting "${playlistName}" from the cloud...`);
     try {
-      const result = await deleteCloudPlaylist(playlistId, playlistName);
+      const result = await deleteCloudPlaylist(playlistId);
       if (!result.success) {
         console.error("[v0] CLOUD DELETE failed", { playlistId, error: result.error });
         setCloudSaveSuccess(false);
@@ -3088,7 +3088,7 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
       setSavedPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
       trackEvent("playlist_deleted");
       // If this playlist is loaded in the current session, stop and clear it.
-      if (currentPlaylistName === playlistName) {
+      if (currentPlaylistName === playlistName && savedPlaylists.filter((p) => p.name === playlistName).length === 1 && !sessionRunning && !isPlaying) {
         const audio = audioRef.current;
         if (audio) { try { audio.pause(); } catch {} }
         setIsPlaying(false);
@@ -3723,6 +3723,11 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                 });
                 setCloudPlaylists((prev) => prev.filter((c) => c.id !== action.cloudId));
               }
+              break;
+            }
+            case 'review-conflict': {
+              setAutoSyncFor([action.localId], 'waiting');
+              setPanelNotice({ tone: 'error', text: 'Playlist versions need review. Your local music has been kept; no automatic deletion or overwrite was made.' });
               break;
             }
             case 'drop-link': {
@@ -7712,6 +7717,33 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
     }
   };
 
+  // Reuse the existing queue-loading and duration logic; Quick Start never
+  // starts audio or changes the underlying saved playlist.
+  const renderQuickStart = () => !sessionRunning && !isPlaying && savedPlaylists.some((p) => p.tracks.length > 0) && (
+    <div className="shrink-0 rounded-lg border border-white/10 bg-white/[0.04] p-2 mb-2">
+      <label className="block text-xs font-semibold text-white">
+        Quick Start — choose a playlist
+        <select
+          value=""
+          onChange={(event) => {
+            const selected = savedPlaylists.find((p) => p.id === event.target.value);
+            if (selected?.tracks.length) {
+              handleSendPlaylistToSession(selected.name, selected.tracks);
+              setBottomBarExpanded(true);
+            }
+          }}
+          className="mt-1 min-h-10 w-full rounded-md border border-white/20 bg-[#090f1c] px-2 text-sm font-normal text-white"
+        >
+          <option value="" disabled>Select a saved playlist</option>
+          {savedPlaylists.filter((p) => p.tracks.length > 0).map((p) => (
+            <option key={p.id} value={p.id}>{p.name} ({p.tracks.length} tracks)</option>
+          ))}
+        </select>
+      </label>
+      <p className="mt-1 text-[11px] text-white/70">Set gaps and repeats below, then press Start Session.</p>
+    </div>
+  );
+
   return (
     <div
       // data-eqho-embed-root marks the embedded container so the scoped
@@ -9058,9 +9090,9 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                 <div className="min-w-0">
                   <div className="text-[8px] font-semibold tracking-wide text-white/50 uppercase leading-none mb-1">Gap</div>
                   <div className="flex items-center rounded-md border border-white/15 bg-white/5">
-                    <button type="button" onClick={() => updateGapSeconds((v) => Math.max(0, v - 5))} className="grid h-7 w-7 place-items-center text-white/70 active:bg-white/10 rounded-l-md"><Minus size={12} /></button>
+                    <button type="button" aria-label="Decrease gap" onClick={() => updateGapSeconds((v) => Math.max(0, v - 5))} className="grid h-7 w-7 place-items-center text-white/70 active:bg-white/10 rounded-l-md"><Minus size={12} /></button>
                     <span className="px-1 text-xs font-bold text-white tabular-nums min-w-[32px] text-center">{gapSeconds}s</span>
-                    <button type="button" onClick={() => updateGapSeconds((v) => Math.min(120, v + 5))} className="grid h-7 w-7 place-items-center text-white/70 active:bg-white/10 rounded-r-md"><Plus size={12} /></button>
+                    <button type="button" aria-label="Increase gap" onClick={() => updateGapSeconds((v) => Math.min(120, v + 5))} className="grid h-7 w-7 place-items-center text-white/70 active:bg-white/10 rounded-r-md"><Plus size={12} /></button>
                   </div>
                 </div>
               </div>
@@ -9071,8 +9103,9 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                   <RefreshCw size={14} />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[8px] font-semibold tracking-wide text-white/50 uppercase leading-none mb-1">B2B</div>
-                  <button type="button" onClick={() => updateBackToBack((v) => !v)} className="flex items-center gap-1.5">
+                  <div className="text-[8px] font-semibold tracking-wide text-white/50 uppercase leading-none mb-1">Play twice</div>
+                  <button type="button" role="switch" aria-checked={backToBack} aria-label="Play each routine twice"
+                  onClick={() => updateBackToBack((v) => !v)} className="flex items-center gap-1.5">
                     <span className="text-xs font-bold text-white">{backToBack ? "On" : "Off"}</span>
                     <div className={`h-5 w-9 rounded-full border p-0.5 transition-colors ${backToBack ? "border-pink-500 bg-pink-500/30" : "border-white/25 bg-white/10"}`}>
                       <div className={`h-4 w-4 rounded-full transition-transform ${backToBack ? "translate-x-4 bg-pink-500" : "translate-x-0 bg-white/40"}`} />
@@ -9098,11 +9131,11 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                   <Repeat size={14} />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[8px] font-semibold tracking-wide text-white/50 uppercase leading-none mb-1">Reps</div>
+                  <div className="text-[8px] font-semibold tracking-wide text-white/50 uppercase leading-none mb-1">Playlist repeats</div>
                   <div className="flex items-center rounded-md border border-cyan-400/30 bg-cyan-400/5">
-                    <button type="button" onClick={() => updatePlaylistRepeats((v) => Math.max(1, v - 1))} className="grid h-7 w-7 place-items-center text-cyan-300 active:bg-cyan-400/10 rounded-l-md"><Minus size={12} /></button>
+                    <button type="button" aria-label="Decrease playlist repeats" onClick={() => updatePlaylistRepeats((v) => Math.max(1, v - 1))} className="grid h-7 w-7 place-items-center text-cyan-300 active:bg-cyan-400/10 rounded-l-md"><Minus size={12} /></button>
                     <span className="px-1 text-xs font-bold text-white tabular-nums min-w-[30px] text-center">{playlistRepeats === 1 ? "Off" : `${playlistRepeats}x`}</span>
-                    <button type="button" onClick={() => updatePlaylistRepeats((v) => Math.min(99, v + 1))} className="grid h-7 w-7 place-items-center text-cyan-300 active:bg-cyan-400/10 rounded-r-md"><Plus size={12} /></button>
+                    <button type="button" aria-label="Increase playlist repeats" onClick={() => updatePlaylistRepeats((v) => Math.min(99, v + 1))} className="grid h-7 w-7 place-items-center text-cyan-300 active:bg-cyan-400/10 rounded-r-md"><Plus size={12} /></button>
                   </div>
                 </div>
               </div>
@@ -9593,19 +9626,23 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
         {/* ICON RAIL - col-start-1 (desktop only) */}
         <aside className="relative col-start-1 h-full overflow-hidden">
           <nav className="flex h-full flex-col items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] backdrop-blur-sm py-4">
-            {sidebarItems.map(({ icon: Icon, page, color }) => {
+            {sidebarItems.map(({ icon: Icon, page, label, color }) => {
               const isActive = activePage === page;
               return (
                 <button
                   key={page}
                   onClick={() => setActivePage(page)}
-                  className={`p-2.5 rounded-xl transition-all ${
+                  aria-label={label}
+                  aria-pressed={isActive}
+                  title={label}
+                  className={`flex w-full min-h-11 flex-col items-center justify-center gap-1 px-0.5 py-1.5 rounded-xl transition-all ${
                     isActive
                       ? activeColors[color]
                       : "text-[#cbd5e1] hover:text-white hover:bg-white/[0.03]"
                   }`}
                 >
-                  <Icon size={20} />
+                  <Icon size={20} aria-hidden="true" />
+                  <span className="text-[9px] font-medium leading-tight">{label}</span>
                 </button>
               );
             })}
@@ -9712,8 +9749,9 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
             {/* MIDDLE: UP NEXT (IN ORDER) */}
             <main className="relative col-start-3 h-full min-w-0 overflow-hidden flex flex-col gap-2">
               <Card className="relative flex-1 overflow-hidden bg-[#090f1c] p-3 md:p-4 flex flex-col">
+                {renderQuickStart()}
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-[10px] md:text-xs font-bold tracking-widest text-[#ff8a00]">UP NEXT (IN ORDER)</h2>
+                  <h2 className="text-[10px] md:text-xs font-bold tracking-widest text-[#ff8a00]">RUNNING ORDER</h2>
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     {playlist.length > 0 && (
                       <button
@@ -9881,7 +9919,7 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                   {currentTrack?.title || "No Track Selected"}
                 </h3>
                 <p className="mt-1 truncate text-sm text-white/60">
-                  {currentTrack ? "Playing" : "Upload tracks to begin"}
+                  {!currentTrack ? "Upload tracks to begin" : ({ idle: "Ready to start", loading: "Loading", countdown: "Next routine starting", playing: "Playing", paused: "Paused", gap: "Between routines", completed: "Session complete", error: "Playback needs attention" } as const)[playbackPhase]}
                 </p>
 
                 {/* Track Elapsed Timer */}
@@ -10095,7 +10133,7 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                   </div>
                 )}
                 {!sessionRunning && playlist.length > 0 && (
-                  <p className="text-[10px] text-white/40 mt-1">Press play to start your session</p>
+                  <p className="text-xs text-white/75 mt-1">Choose the gap and playlist repeats below, then press Start Session.</p>
                 )}
               </div>
             </div>
@@ -11216,7 +11254,7 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                 }`}
               >
                 <Home size={14} className="shrink-0" aria-hidden="true" />
-                <span className="hidden md:inline">Playing</span>
+                <span>Player</span>
               </button>
               <button
                 type="button" aria-label="Playlists" aria-pressed={mobileTab === "playlists"} onClick={() => setMobileTab("playlists")}
@@ -11227,7 +11265,7 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                 }`}
               >
                 <ListMusic size={14} className="shrink-0" aria-hidden="true" />
-                <span className="hidden md:inline">Playlists</span>
+                <span>Playlists</span>
               </button>
               <button
                 type="button" aria-label="Settings" aria-pressed={mobileTab === "settings"} onClick={() => setMobileTab("settings")}
@@ -11238,7 +11276,7 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                 }`}
               >
                 <Settings size={14} className="shrink-0" aria-hidden="true" />
-                <span className="hidden md:inline">Settings</span>
+                <span>Settings</span>
               </button>
               <button
                 type="button" aria-label="Open Coach view" onClick={() => setShowFullscreenMobilePlayer(true)}
@@ -11253,6 +11291,7 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
             <div data-eqho-mobile-content className="flex-1 min-h-0 overflow-hidden">
               {mobileTab === "nowplaying" && (
                 <div className="h-full flex flex-col overflow-hidden">
+                  {renderQuickStart()}
                   {/* Now Playing Section - Compact */}
                   <div className="shrink-0 bg-white/[0.02] rounded-lg p-2 mb-1">
                     {currentTrack ? (
@@ -12333,17 +12372,18 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
             <div className="flex flex-col items-center">
               <div className="text-[9px] font-medium tracking-wide text-white/50 uppercase mb-1">Gap</div>
               <div className="flex items-center rounded-lg border border-white/20 bg-white/5">
-                <button onClick={() => updateGapSeconds((v) => Math.max(0, v - 5))} className="min-h-[40px] min-w-[40px] grid place-items-center text-white/70 active:bg-white/10 rounded-l-lg"><Minus size={14} /></button>
+                <button aria-label="Decrease gap" onClick={() => updateGapSeconds((v) => Math.max(0, v - 5))} className="min-h-[40px] min-w-[40px] grid place-items-center text-white/70 active:bg-white/10 rounded-l-lg"><Minus size={14} /></button>
                 <span className="px-2 py-1.5 text-sm font-bold text-white border-x border-white/15 min-w-[40px] text-center">{gapSeconds}s</span>
-                <button onClick={() => updateGapSeconds((v) => Math.min(120, v + 5))} className="min-h-[40px] min-w-[40px] grid place-items-center text-white/70 active:bg-white/10 rounded-r-lg"><Plus size={14} /></button>
+                <button aria-label="Increase gap" onClick={() => updateGapSeconds((v) => Math.min(120, v + 5))} className="min-h-[40px] min-w-[40px] grid place-items-center text-white/70 active:bg-white/10 rounded-r-lg"><Plus size={14} /></button>
               </div>
             </div>
 
             {/* Back to Back */}
             <div className="flex flex-col items-center">
-              <div className="text-[9px] font-medium tracking-wide text-white/50 uppercase mb-1">B2B</div>
+              <div className="text-[9px] font-medium tracking-wide text-white/50 uppercase mb-1">Play twice</div>
               <button 
-                onClick={() => updateBackToBack((v) => !v)}
+                role="switch" aria-checked={backToBack} aria-label="Play each routine twice"
+                  onClick={() => updateBackToBack((v) => !v)}
                 className="flex items-center gap-1.5 min-h-[40px] px-1"
               >
                 <div className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border ${backToBack ? "border-pink-500 text-pink-500" : "border-pink-500/50 text-pink-500/50"}`}>
@@ -12372,11 +12412,11 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
 
             {/* Repeats */}
             <div className="flex flex-col items-center">
-              <div className="text-[9px] font-medium tracking-wide text-white/50 uppercase mb-1">Reps</div>
+              <div className="text-[9px] font-medium tracking-wide text-white/50 uppercase mb-1">Playlist repeats</div>
               <div className="flex items-center rounded-lg border border-white/20 bg-white/5">
-                <button onClick={() => updatePlaylistRepeats((v) => Math.max(1, v - 1))} className="min-h-[40px] min-w-[40px] grid place-items-center text-white/70 active:bg-white/10 rounded-l-lg"><Minus size={14} /></button>
+                <button aria-label="Decrease playlist repeats" onClick={() => updatePlaylistRepeats((v) => Math.max(1, v - 1))} className="min-h-[40px] min-w-[40px] grid place-items-center text-white/70 active:bg-white/10 rounded-l-lg"><Minus size={14} /></button>
                 <span className="px-2 py-1.5 text-sm font-bold text-white border-x border-white/15 min-w-[34px] text-center">{playlistRepeats}x</span>
-                <button onClick={() => updatePlaylistRepeats((v) => Math.min(20, v + 1))} className="min-h-[40px] min-w-[40px] grid place-items-center text-white/70 active:bg-white/10 rounded-r-lg"><Plus size={14} /></button>
+                <button aria-label="Increase playlist repeats" onClick={() => updatePlaylistRepeats((v) => Math.min(20, v + 1))} className="min-h-[40px] min-w-[40px] grid place-items-center text-white/70 active:bg-white/10 rounded-r-lg"><Plus size={14} /></button>
               </div>
             </div>
           </div>
@@ -12409,14 +12449,14 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
               <div className="text-[10px] font-medium tracking-wide text-white/80">GAP BETWEEN ROUTINES</div>
               <div className="mt-0.5 flex items-center rounded border border-white/20 bg-white/5">
                 <button 
-                  onClick={() => updateGapSeconds((v) => Math.max(0, v - 5))}
+                  aria-label="Decrease gap" onClick={() => updateGapSeconds((v) => Math.max(0, v - 5))}
                   className="px-2.5 py-1 text-white/90 hover:text-white"
                 >
                   <Minus size={14} />
                 </button>
                 <div className="border-x border-white/15 px-4 py-1 text-base font-semibold text-white">{gapSeconds} sec</div>
                 <button 
-                  onClick={() => updateGapSeconds((v) => Math.min(120, v + 5))}
+                  aria-label="Increase gap" onClick={() => updateGapSeconds((v) => Math.min(120, v + 5))}
                   className="px-2.5 py-1 text-white/90 hover:text-white"
                 >
                   <Plus size={14} />
@@ -12431,9 +12471,10 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
               <RefreshCw size={18} />
             </div>
             <div>
-              <div className="text-[10px] font-medium tracking-wide text-white/80">BACK TO BACK</div>
+              <div className="text-[10px] font-medium tracking-wide text-white/80">PLAY EACH ROUTINE TWICE</div>
               <div className="mt-0.5 flex items-center gap-2">
                 <button 
+                  role="switch" aria-checked={backToBack} aria-label="Play each routine twice"
                   onClick={() => updateBackToBack((v) => !v)}
                   className="flex items-center gap-1.5"
                 >
@@ -12474,7 +12515,7 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
               <div className="text-[10px] font-medium tracking-wide text-white/80">REPEAT PLAYLIST</div>
               <div className="mt-0.5 flex items-center rounded border border-cyan-400/30 bg-cyan-400/5">
                 <button
-                  onClick={() => updatePlaylistRepeats((v) => Math.max(1, v - 1))}
+                  aria-label="Decrease playlist repeats" onClick={() => updatePlaylistRepeats((v) => Math.max(1, v - 1))}
                   className="px-2.5 py-1 text-cyan-300 hover:text-cyan-100 transition"
                 >
                   <Minus size={14} />
@@ -12483,7 +12524,7 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                   {playlistRepeats === 1 ? "Off" : `${playlistRepeats}x`}
                 </div>
                 <button
-                  onClick={() => updatePlaylistRepeats((v) => Math.min(99, v + 1))}
+                  aria-label="Increase playlist repeats" onClick={() => updatePlaylistRepeats((v) => Math.min(99, v + 1))}
                   className="px-2.5 py-1 text-cyan-300 hover:text-cyan-100 transition"
                 >
                   <Plus size={14} />
@@ -12551,13 +12592,13 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                   console.log("[v0] DELETE PLAYLIST confirmation accepted", { playlistId, playlistName });
                   setDeletingCloudPlaylistId(playlistId);
                   setCloudSaveMessage(null);
-                  // SERVER-FIRST: ask the authoritative route to delete from Cloudflare
-                  // R2 + Supabase before touching local state. Pass the NAME too — a
-                  // library card carries the LOCAL id, not the cloud UUID, so the server
-                  // matches by name to find the cloud copy. Only after the server
-                  // confirms success do we remove the card locally; on failure the
-                  // playlist stays visible and we surface the exact error.
-                  const result = await deleteCloudPlaylist(playlistId, playlistName);
+                  // Resolve the verified cloud ID before requesting deletion.
+                  // Keep the local card on failure; never infer identity from a name.
+                  const cloudId = cloudLinksRef.current[playlistId]?.cloudId
+                    ?? cloudPlaylists.find((p) => p.id === playlistId)?.id;
+                  const result = cloudId
+                    ? await deleteCloudPlaylist(cloudId)
+                    : { success: false, error: "No verified cloud playlist link. Remove the device copy separately." };
                   console.log("[v0] DELETE PLAYLIST cloud delete result", result);
                   if (!result.success) {
                     setCloudSaveSuccess(false);
@@ -12568,8 +12609,8 @@ export function EqhoPlayer({ demoMode = false, presentation = "standalone" }: Eq
                   }
                   // Confirmed deleted on the server — now remove from every local view.
                   setSavedPlaylists(prev => prev.filter(p => p.id !== playlistId));
-                  setCloudPlaylists(prev => prev.filter(p => p.id !== playlistId && p.name !== playlistName));
-                  if (currentPlaylistName === playlistName) {
+                  setCloudPlaylists(prev => prev.filter(p => p.id !== cloudId));
+                  if (currentPlaylistName === playlistName && savedPlaylists.filter((p) => p.name === playlistName).length === 1 && !sessionRunning && !isPlaying) {
                     const audio = audioRef.current;
                     if (audio) { try { audio.pause(); } catch {} }
                     setIsPlaying(false);

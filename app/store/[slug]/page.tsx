@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
@@ -58,7 +59,7 @@ async function getViewerEntitlement(track: {
 
   const admin = (() => {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+    const key = getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY')
     if (!url || !key) return null
     return createAdminClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } })
   })()
@@ -261,3 +262,4 @@ export default async function TrackDetailPage({
     </div>
   )
 }
+

@@ -52,6 +52,19 @@ function runNode(scriptFile) {
 }
 
 if (!isMobile) {
+  // Run the full test suite before building the guarded audit preview only.
+  // Tests receive a deliberately minimal environment, never provider keys.
+  if (process.env.VERCEL_ENV === 'preview' &&
+      process.env.VERCEL_GIT_COMMIT_REF === 'fix/audit-hardening-preview-dec20') {
+    const testEnv = { PATH: process.env.PATH, HOME: process.env.HOME, CI: 'true', NODE_ENV: 'test' }
+    const vitestBin = path.join(path.dirname(require.resolve('vitest/package.json')), 'vitest.mjs')
+    const tscBin = path.join(path.dirname(require.resolve('typescript/package.json')), 'bin', 'tsc')
+    console.log('[QA gate] Running unit and component tests')
+    execFileSync(process.execPath, [vitestBin, 'run'], { stdio: 'inherit', cwd: projectRoot, env: testEnv })
+    console.log('[QA gate] Running TypeScript check')
+    execFileSync(process.execPath, [tscBin, '--noEmit'], { stdio: 'inherit', cwd: projectRoot, env: testEnv })
+    console.log('[QA gate] Unit, component and TypeScript checks passed')
+  }
   // Standard web build.
   runNext(['build'])
   process.exit(0)

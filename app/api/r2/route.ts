@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextRequest, NextResponse } from 'next/server'
 import {
   S3Client,
@@ -8,6 +9,7 @@ import {
   ListObjectsV2Command,
   PutBucketCorsCommand,
 } from '@aws-sdk/client-s3'
+import { listAllR2Pages } from '@/lib/r2-pagination'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 function isMissingObjectError(err: unknown): boolean {
@@ -78,8 +80,8 @@ async function resolveUser(
 // Uses exactly the Vercel-provided names: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
 // R2_ACCOUNT_ID, R2_BUCKET_NAME, R2_ENDPOINT.
 function getR2Config() {
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY
+  const accessKeyId = getProtectedEnv('R2_ACCESS_KEY_ID')
+  const secretAccessKey = getProtectedEnv('R2_SECRET_ACCESS_KEY')
   const accountId = process.env.R2_ACCOUNT_ID
   const bucketName = process.env.R2_BUCKET_NAME
   const endpoint =
@@ -259,24 +261,15 @@ export async function GET(request: NextRequest) {
 
     if (action === 'list-playlists') {
       const prefix = `users/${user.id}/playlists/`
-      const command = new ListObjectsV2Command({
-        Bucket: getBucketName(),
-        Prefix: prefix,
-        Delimiter: '/',
-      })
-
-      const response = await client.send(command)
+      const pages = await listAllR2Pages(token => client.send(new ListObjectsV2Command({
+        Bucket: getBucketName(), Prefix: prefix, Delimiter: '/', ContinuationToken: token,
+      })))
       const playlistIds: string[] = []
-      
-      if (response.CommonPrefixes) {
-        for (const prefix of response.CommonPrefixes) {
-          if (prefix.Prefix) {
-            const parts = prefix.Prefix.split('/')
-            const playlistId = parts[parts.length - 2]
-            if (playlistId) {
-              playlistIds.push(playlistId)
-            }
-          }
+      for (const page of pages) for (const item of page.CommonPrefixes ?? []) {
+        if (item.Prefix) {
+          const parts = item.Prefix.split('/')
+          const playlistId = parts[parts.length - 2]
+          if (playlistId) playlistIds.push(playlistId)
         }
       }
 
@@ -290,27 +283,14 @@ export async function GET(request: NextRequest) {
       }
 
       const prefix = `users/${user.id}/playlists/${playlistId}/tracks/`
-      const command = new ListObjectsV2Command({
-        Bucket: getBucketName(),
-        Prefix: prefix,
-      })
-
-      const response = await client.send(command)
+      const pages = await listAllR2Pages(token => client.send(new ListObjectsV2Command({
+        Bucket: getBucketName(), Prefix: prefix, ContinuationToken: token,
+      })))
       const tracks: Array<{ key: string; fileName: string; size: number }> = []
-      
-      if (response.Contents) {
-        for (const object of response.Contents) {
-          if (object.Key) {
-            const fileName = object.Key.split('/').pop() || 'track.mp3'
-            tracks.push({ 
-              key: object.Key, 
-              fileName,
-              size: object.Size || 0
-            })
-          }
-        }
+      for (const page of pages) for (const object of page.Contents ?? []) {
+        if (object.Key) tracks.push({key: object.Key, fileName: object.Key.split('/').pop() || 'track.mp3', size: object.Size || 0})
       }
-
+      
       return json({ tracks })
     }
 
@@ -461,3 +441,4 @@ export async function DELETE(request: NextRequest) {
     return json({ error: 'Delete failed' }, 500)
   }
 }
+

@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabase/admin'
 import { debugNotFound, resolveDebugAccess } from '@/lib/debug-guard'
@@ -12,11 +13,11 @@ export async function GET() {
   if (!access.allowed) return debugNotFound()
 
   const envCheck = {
-    STRIPE_SECRET_KEY: !!process.env.STRIPE_SECRET_KEY,
-    STRIPE_WEBHOOK_SECRET: !!process.env.STRIPE_WEBHOOK_SECRET,
-    SUPABASE_SERVICE_ROLE_KEY: !!process.env.SUPABASE_SERVICE_ROLE_KEY,
+    STRIPE_SECRET_KEY: !!getProtectedEnv('STRIPE_SECRET_KEY'),
+    STRIPE_WEBHOOK_SECRET: !!getProtectedEnv('STRIPE_WEBHOOK_SECRET'),
+    SUPABASE_SERVICE_ROLE_KEY: !!getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY'),
     NEXT_PUBLIC_SUPABASE_URL: !!process.env.NEXT_PUBLIC_SUPABASE_URL,
-    STRIPE_PRICE_ID: !!process.env.STRIPE_PRICE_ID,
+    STRIPE_PRICE_ID: !!getProtectedEnv('STRIPE_PRICE_ID'),
   }
 
   if (!access.userId) {
@@ -52,3 +53,4 @@ export async function GET() {
     return NextResponse.json({ error: 'Debug endpoint failed' }, { status: 500 })
   }
 }
+

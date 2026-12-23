@@ -1,8 +1,10 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextRequest, NextResponse } from 'next/server'
-import { stripe, PRO_PRICE_ID } from '@/lib/stripe'
+import { stripe, PRO_PRICE_ID, SUBSCRIPTION_CONFIG } from '@/lib/stripe'
 import { createClient } from '@/lib/supabase/server'
-import { assertCustomerOwner } from '@/lib/stripe-ownership'
-import { CANONICAL_ORIGIN } from '@/lib/utils/site-url'
+import { getSupabaseAdmin } from '@/lib/supabase/admin'
+import { getCheckoutCustomer, getExistingCheckout, checkoutIdempotencyKey } from '@/lib/subscription-checkout'
+import { getSiteOrigin } from '@/lib/utils/site-url'
 
 export async function POST(request: NextRequest) {
   try {
@@ -21,25 +23,22 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    console.log('[v0] Creating checkout session for user:', user.id, user.email)
+    const admin = getSupabaseAdmin()
+    const { data: profile, error: profileError } = await admin.from('profiles')
+      .select('stripe_customer_id, has_used_trial').eq('id', user.id).single()
+    if (profileError || !profile) return NextResponse.json({ error: 'Account is not ready. Please refresh and try again.' }, { status: 503 })
 
-    // Get or create Stripe customer
-    let customerId: string | undefined
-
-    // Check if user already has a stripe_customer_id AND whether they've already
-    // consumed their one free trial. `has_used_trial` drives the anti-repeat rule
-    // below so a user can't cancel and re-subscribe to get another free month.
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('stripe_customer_id, has_used_trial')
-      .eq('id', user.id)
-      .single()
-
-    if (profile?.stripe_customer_id) {
-      await assertCustomerOwner(stripe, profile.stripe_customer_id, user)
-      customerId = profile.stripe_customer_id
-      console.log('[v0] Found existing Stripe customer:', customerId)
-    }
+    // Establish a stable, verified customer before creating any checkout.
+    // A conditional write prevents a concurrent request from replacing a link.
+    const customerId = await getCheckoutCustomer(stripe, user, profile.stripe_customer_id, async id => {
+      const { data, error } = await admin.from('profiles').update({ stripe_customer_id: id })
+        .eq('id', user.id).is('stripe_customer_id', null).select('stripe_customer_id').maybeSingle()
+      if (error) throw error
+      if (data?.stripe_customer_id) return data.stripe_customer_id
+      const current = await admin.from('profiles').select('stripe_customer_id').eq('id',user.id).single()
+      if (current.error || !current.data?.stripe_customer_id) throw new Error('Could not save billing customer')
+      return current.data.stripe_customer_id
+    })
 
     let hasUsedTrial = profile?.has_used_trial === true
     if (customerId) {
@@ -53,13 +52,13 @@ export async function POST(request: NextRequest) {
     console.log('[v0] has_used_trial:', hasUsedTrial)
 
     // Determine the base URL for redirects
-    const origin = CANONICAL_ORIGIN
+    const origin = getSiteOrigin()
     
-    // Use the annual price ID from environment
-    const priceId = process.env.STRIPE_PRICE_ID || PRO_PRICE_ID
+    // Use the configured subscription price.
+    const priceId = getProtectedEnv('STRIPE_PRICE_ID') || PRO_PRICE_ID
     
     console.log('[v0] Environment check:')
-    console.log('[v0]   STRIPE_PRICE_ID:', process.env.STRIPE_PRICE_ID ? 'SET' : 'NOT SET')
+    console.log('[v0]   STRIPE_PRICE_ID:', getProtectedEnv('STRIPE_PRICE_ID') ? 'SET' : 'NOT SET')
     console.log('[v0]   PRO_PRICE_ID fallback:', PRO_PRICE_ID || 'EMPTY')
     console.log('[v0]   Using price ID:', priceId)
     
@@ -72,7 +71,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Validate the secret key exists
-    const secretKey = process.env.STRIPE_SECRET_KEY
+    const secretKey = getProtectedEnv('STRIPE_SECRET_KEY')
     if (!secretKey) {
       console.error('[v0] ERROR: STRIPE_SECRET_KEY is not set')
       return NextResponse.json(
@@ -138,18 +137,20 @@ export async function POST(request: NextRequest) {
     if (!hasUsedTrial) {
       // 30-day free trial — MUST match the "30-day free trial" wording used
       // across the marketing site, pricing page, signup and FAQ.
-      subscriptionData.trial_period_days = 30
+      subscriptionData.trial_period_days = SUBSCRIPTION_CONFIG.trialDays
     }
 
-    // Create the Stripe Checkout Session
+    // Reuse a pending Checkout Session; concurrent creates use the same
+    // idempotency key, including when clicking from several tabs.
+    const existing = await getExistingCheckout(stripe, customerId, user.id)
+    if (existing.openUrl) return NextResponse.json({ url: existing.openUrl })
+    if (existing.pendingCompletion) return NextResponse.json({ error: 'Your checkout is being finalised. Please refresh.' }, { status: 409 })
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
-      payment_method_types: ['card'],
       // Require the customer to enter card details now, even during the trial.
       // They will not be charged until the 30-day trial ends.
       payment_method_collection: 'always',
       customer: customerId,
-      customer_email: customerId ? undefined : user.email || undefined,
       client_reference_id: user.id, // This links the session to the Supabase user
       line_items: [
         {
@@ -163,7 +164,7 @@ export async function POST(request: NextRequest) {
       metadata: {
         supabase_user_id: user.id,
       },
-    })
+    }, { idempotencyKey: checkoutIdempotencyKey(customerId, priceId, existing.latestId, hasUsedTrial) })
 
     console.log('[v0] Created checkout session:', session.id)
 
@@ -190,3 +191,4 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Unable to start checkout. Please try again or contact support.' }, { status: 500 })
   }
 }
+

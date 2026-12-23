@@ -1,3 +1,6 @@
+import { isAuditQA, QA_ORIGIN } from '@/lib/qa-environment'
+import { getProtectedEnv } from '@/lib/qa-server-env'
+import { isStoreEnabled } from '@/lib/store/flags'
 import { NextRequest, NextResponse } from 'next/server'
 import { stripe } from '@/lib/stripe'
 import { createClient } from '@/lib/supabase/server'
@@ -17,7 +20,7 @@ export const dynamic = 'force-dynamic'
 
 function getAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const key = getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY')
   if (!url || !key) return null
   return createAdminClient(url, key, {
     auth: { autoRefreshToken: false, persistSession: false },
@@ -25,6 +28,7 @@ function getAdminClient() {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isStoreEnabled()) return NextResponse.json({ error: 'Store not available' }, { status: 404 })
   try {
     const supabase = await createClient()
     if (!supabase) {
@@ -146,7 +150,7 @@ export async function POST(request: NextRequest) {
       .maybeSingle()
     const customerId = (customerProfile?.stripe_customer_id as string | undefined) || undefined
 
-    const origin = request.headers.get('origin') || 'https://www.eqho-player.com'
+    const origin = isAuditQA() ? QA_ORIGIN : (request.headers.get('origin') || 'https://www.eqho-player.com')
 
     // 8. Create a one-off payment Checkout Session. The amount is set inline from
     //    the server-computed price via price_data, so it cannot be tampered with.
@@ -201,3 +205,4 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: `Could not start checkout: ${detail}` }, { status: 500 })
   }
 }
+

@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { isAuditQA } from '@/lib/qa-environment'
+import { qaFixtureManifest, qaFixtureWav, qaByteRange } from '@/lib/demo/qa-fixture'
 import {
   readManifest,
   getDemoAudioStream,
@@ -45,6 +47,23 @@ function toPublic(manifest: DemoManifest): PublicPayload {
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url)
   const action = searchParams.get('action')
+
+  // The exact guarded preview branch has no production audio credentials.
+  // Serve a fixed synthetic WAV fixture ONLY in that build; never contact R2.
+  if (isAuditQA()) {
+    if (action !== 'audio') return NextResponse.json(qaFixtureManifest(), { headers: { 'Cache-Control': 'no-store' } })
+    const bytes = qaFixtureWav(searchParams.get('track') || '')
+    if (!bytes) return NextResponse.json({ error: 'QA track not found' }, { status: 404 })
+    const header = request.headers.get('range')
+    const range = header ? qaByteRange(header, bytes.length) : null
+    const headers: Record<string, string> = { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' }
+    if (header && !range) return new NextResponse(null, {status:416, headers:{...headers,'Content-Range':`bytes */${bytes.length}`}})
+    if (range) {
+      const part = bytes.slice(range.start, range.end+1)
+      return new NextResponse(part.buffer, {status:206, headers:{...headers,'Content-Length':String(part.length),'Content-Range':`bytes ${range.start}-${range.end}/${bytes.length}`}})
+    }
+    return new NextResponse(bytes.buffer, {headers:{...headers,'Content-Length':String(bytes.length)}})
+  }
 
   // ---- Audio streaming by opaque track id --------------------------------
   if (action === 'audio') {

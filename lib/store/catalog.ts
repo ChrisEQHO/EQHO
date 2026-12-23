@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 // Server-only catalogue reads for the music store.
 //
 // Uses the Supabase service-role client (bypasses RLS) and ALWAYS filters
@@ -10,7 +11,7 @@ import type { StoreCategory, StoreTrack, StoreTrackWithCategory } from './types'
 
 function getStoreAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const serviceKey = getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY')
   if (!url || !serviceKey) {
     console.error('[v0][store] Missing Supabase env vars for catalog reads', {
       hasUrl: !!url,
@@ -111,3 +112,4 @@ export async function getTracksGroupedByCategory(): Promise<
   // Drop empty categories so the storefront only shows sections with content.
   return groups.filter((g) => g.tracks.length > 0)
 }
+

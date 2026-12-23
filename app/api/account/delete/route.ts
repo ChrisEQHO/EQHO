@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import { NextRequest, NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { createClient as createSSRClient } from '@/lib/supabase/server'
@@ -14,7 +15,7 @@ import { captureServer, ANALYTICS_EVENTS } from '@/lib/analytics/posthog-server'
 // before auth even runs. Cancelling the subscription is a best-effort step here,
 // so a missing/invalid key must never block account deletion — return null and skip.
 function getStripe(): Stripe | null {
-  const key = process.env.STRIPE_SECRET_KEY
+  const key = getProtectedEnv('STRIPE_SECRET_KEY')
   if (!key) return null
   try {
     return new Stripe(key, { apiVersion: '2025-05-28.basil' as unknown as NonNullable<NonNullable<ConstructorParameters<typeof Stripe>[1]>['apiVersion']>, typescript: true })
@@ -86,7 +87,7 @@ async function resolveUser(
 
 export async function POST(request: NextRequest) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const supabaseServiceKey = getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY')
 
   console.log('[v0] /api/account/delete called')
 
@@ -191,3 +192,4 @@ export async function POST(request: NextRequest) {
     result.status,
   )
 }
+

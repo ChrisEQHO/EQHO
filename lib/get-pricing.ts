@@ -1,3 +1,4 @@
+import { getProtectedEnv } from '@/lib/qa-server-env'
 import 'server-only'
 
 import Stripe from 'stripe'
@@ -45,8 +46,8 @@ export async function getLivePrice(): Promise<LivePrice> {
     live: false,
   }
 
-  const secret = process.env.STRIPE_SECRET_KEY
-  const priceId = process.env.STRIPE_PRICE_ID || ''
+  const secret = getProtectedEnv('STRIPE_SECRET_KEY')
+  const priceId = getProtectedEnv('STRIPE_PRICE_ID') || ''
 
   try {
     if (!secret || !priceId.startsWith('price_')) {
@@ -72,3 +73,4 @@ export async function getLivePrice(): Promise<LivePrice> {
     return fallback
   }
 }
+
