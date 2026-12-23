@@ -7,10 +7,10 @@
 // change log, and it lives in localStorage so pending work survives restarts:
 // - local differs from baseline          -> changed here, push it
 // - cloud updated_at newer than baseline -> changed elsewhere, pull it
-// - both                                 -> three-way merge, then push
-// - linked but gone from the cloud       -> deleted elsewhere; delete wins, so a
-//                                           stale device never brings it back
-// - linked but gone from this device     -> deleted here, delete from the cloud
+// - both                                 -> preserve both versions for review
+// - linked but gone from the cloud       -> preserve local copy for review
+// - linked but gone from this device     -> restore cloud copy; never delete
+
 
 import { isNewerTimestamp, type CloudLinks } from '@/lib/playlist-cloud-links'
 
@@ -35,6 +35,7 @@ export type SyncAction =
   | { type: 'remove-local'; localId: string }
   | { type: 'delete-cloud'; localId: string; cloudId: string }
   | { type: 'drop-link'; localId: string }
+  | { type: 'review-conflict'; localId: string; cloudId: string; reason: 'cloud-missing' | 'both-edited' | 'legacy-name-match' }
 
 export const signatureFromKeys = (keys: string[]): string => keys.join('|')
 export const keysFromSignature = (signature: string): string[] => (signature ? signature.split('|') : [])
@@ -56,19 +57,16 @@ export function planLibrarySync(input: {
   const localIds = new Set(locals.map((l) => l.id))
   const handledClouds = new Set<string>()
 
-  // Links whose local playlist is gone. If every linked playlist vanished at
-  // once the device's storage was most likely cleared, so re-download instead
-  // of wiping the account's cloud library.
+  // Cache absence is NEVER a deletion instruction. Restore the cloud copy
+  // instead, irrespective of the number of missing local playlists.
   const orphanedLinks = Object.entries(links).filter(([localId]) => !localIds.has(localId))
-  const storageReset = orphanedLinks.length >= 2 && orphanedLinks.length === Object.keys(links).length
+  const activeCloudIds = new Set(Object.entries(links).filter(([localId]) => localIds.has(localId)).map(([, link]) => link.cloudId))
   for (const [localId, link] of orphanedLinks) {
-    handledClouds.add(link.cloudId)
-    if (storageReset || !cloudById.has(link.cloudId) || !canPush) {
-      actions.push({ type: 'drop-link', localId })
-      if (storageReset) handledClouds.delete(link.cloudId)
-    } else {
-      actions.push({ type: 'delete-cloud', localId, cloudId: link.cloudId })
+    actions.push({ type: 'drop-link', localId })
+    if (cloudById.has(link.cloudId) && !handledClouds.has(link.cloudId) && !activeCloudIds.has(link.cloudId)) {
+      actions.push({ type: 'pull-new', cloudId: link.cloudId })
     }
+    handledClouds.add(link.cloudId)
   }
 
   const claimedByLink = new Set(Object.values(links).map((l) => l.cloudId))
@@ -79,13 +77,13 @@ export function planLibrarySync(input: {
       handledClouds.add(link.cloudId)
       const cloud = cloudById.get(link.cloudId)
       if (!cloud) {
-        actions.push({ type: 'remove-local', localId: local.id })
+        actions.push({ type: 'review-conflict', localId: local.id, cloudId: link.cloudId, reason: 'cloud-missing' })
         continue
       }
       const changedHere = isLocallyChanged(local, link)
       const changedThere = isNewerTimestamp(cloud.updated_at, link.cloudUpdatedAt)
-      if (changedHere && changedThere && canPush) {
-        actions.push({ type: 'merge', cloudId: cloud.id, localId: local.id, baselineKeys: keysFromSignature(link.localSignature) })
+      if (changedHere && changedThere) {
+        actions.push({ type: 'review-conflict', cloudId: cloud.id, localId: local.id, reason: 'both-edited' })
       } else if (changedThere) {
         actions.push({ type: 'pull-replace', cloudId: cloud.id, localId: local.id })
       } else if (changedHere && canPush) {
@@ -101,7 +99,7 @@ export function planLibrarySync(input: {
       clouds.find((c) => !claimedByLink.has(c.id) && !handledClouds.has(c.id) && c.name === local.name)
     if (legacy) {
       handledClouds.add(legacy.id)
-      actions.push({ type: 'merge', cloudId: legacy.id, localId: local.id, baselineKeys: [] })
+      actions.push({ type: 'review-conflict', cloudId: legacy.id, localId: local.id, reason: 'legacy-name-match' })
     } else if (canPush) {
       actions.push({ type: 'push', localId: local.id })
     }
@@ -112,10 +110,6 @@ export function planLibrarySync(input: {
       actions.push({ type: 'pull-new', cloudId: cloud.id })
     }
   }
-  for (const [, link] of orphanedLinks) {
-    if (storageReset && cloudById.has(link.cloudId)) actions.push({ type: 'pull-new', cloudId: link.cloudId })
-  }
-
   return actions
 }
 

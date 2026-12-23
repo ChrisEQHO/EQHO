@@ -348,15 +348,10 @@ export interface DeleteCloudPlaylistResult {
   deletedObjects?: number
 }
 
-// Delete a playlist from the cloud via the authoritative server route. Pass the
-// playlist NAME as well as the id: cards in the Playlists library carry a LOCAL
-// IndexedDB id that is NOT the Supabase UUID, so the server matches by name
-// (scoped to the user) when the id isn't a cloud UUID. Without the name, deleting
-// from the library silently missed the cloud copy and it came back on next sync.
-// Returns a structured result so the UI can show the real server error.
+// Delete only an explicitly identified cloud playlist through the authenticated route.
 export async function deleteCloudPlaylist(
   playlistId: string,
-  name?: string,
+  _legacyName?: string,
 ): Promise<DeleteCloudPlaylistResult> {
   // NOTE: deleting IS allowed on the mobile (Capacitor) build. Unlike uploads,
   // a delete is a safe, authenticated operation: getApiBase() points the request
@@ -368,7 +363,7 @@ export async function deleteCloudPlaylist(
     const response = await fetch(`${getApiBase()}/api/playlists/delete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(await getAuthHeaders()) },
-      body: JSON.stringify({ playlistId, name }),
+      body: JSON.stringify({ playlistId }),
     })
 
     const result = await response.json().catch(() => ({} as Record<string, unknown>))

@@ -160,6 +160,12 @@ export function PlaylistCloudPanel(props: PlaylistCloudPanelProps) {
   const { variant, tab, onTabChange, notice } = props;
   const compact = variant === "sidebar";
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLocaleLowerCase();
+  const localRows = props.localRows.filter((r) => r.name.toLocaleLowerCase().includes(needle));
+  const cloudRows = props.cloudRows.filter((r) => r.name.toLocaleLowerCase().includes(needle));
+  const noMatches = !!needle && (tab === "device" ? localRows.length === 0 && props.localRows.length > 0 : cloudRows.length === 0 && props.cloudRows.length > 0);
+
 
   const failedLocal = props.localRows.filter((r) => r.status === "upload-failed");
   const failedCloud = props.cloudRows.filter((r) => r.status === "download-failed");
@@ -182,6 +188,7 @@ export function PlaylistCloudPanel(props: PlaylistCloudPanelProps) {
         ? { tab: "cloud" as const, domId: cardDomId(variant, "cloud", failedCloud[0].id) }
         : null;
     if (!target) return;
+    setQuery("");
     if (tab !== target.tab) onTabChange(target.tab);
     let attempts = 0;
     const focusCard = () => {
@@ -197,7 +204,7 @@ export function PlaylistCloudPanel(props: PlaylistCloudPanelProps) {
   };
 
   const tabs = [
-    { value: "device", label: "On this device", hint: "Ready to play offline", Icon: HardDrive },
+    { value: "device", label: "On this device", hint: "Music stored locally", Icon: HardDrive },
     { value: "cloud", label: "EQHO Cloud", hint: "Playlists saved to your account", Icon: Cloud },
   ] as const;
 
@@ -237,6 +244,12 @@ export function PlaylistCloudPanel(props: PlaylistCloudPanelProps) {
             </button>
           );
         })}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <input type="search" aria-label="Search playlists" placeholder="Search playlists" value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          className="min-h-10 w-full min-w-0 rounded-lg border border-white/15 bg-white/[0.04] px-3 text-sm text-white placeholder:text-white/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#ffb35c]" />
       </div>
 
       {!props.isOnline && (
@@ -297,10 +310,12 @@ export function PlaylistCloudPanel(props: PlaylistCloudPanelProps) {
         aria-labelledby={`playlist-tab-${variant}-${tab}`}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        {tab === "device" ? (
-          <DeviceTab {...props} compact={compact} errorDetailsFor={errorDetailsFor} />
+        {noMatches ? (
+          <p role="status" className="p-3 text-sm text-white/70">No matching playlists. <button type="button" className="underline text-white" onClick={() => setQuery("")}>Clear search</button></p>
+        ) : tab === "device" ? (
+          <DeviceTab {...props} localRows={localRows} compact={compact} errorDetailsFor={errorDetailsFor} />
         ) : (
-          <CloudTab {...props} compact={compact} errorDetailsFor={errorDetailsFor} />
+          <CloudTab {...props} cloudRows={cloudRows} compact={compact} errorDetailsFor={errorDetailsFor} />
         )}
       </div>
     </div>

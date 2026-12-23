@@ -102,12 +102,13 @@ async function deletePlaylistObjects(
       .filter((k): k is string => !!k)
 
     if (keys.length > 0) {
-      await r2.client.send(
+      const result = await r2.client.send(
         new DeleteObjectsCommand({
           Bucket: r2.bucket,
           Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
         }),
       )
+      if (result.Errors?.length) throw new Error('Audio deletion was only partially successful')
       deleted += keys.length
     }
 
@@ -139,15 +140,13 @@ export async function POST(request: NextRequest) {
   }
 
   let rawId = ''
-  let name = ''
   try {
     const body = await request.json()
     rawId = typeof body?.playlistId === 'string' ? body.playlistId.trim() : ''
-    name = typeof body?.name === 'string' ? body.name.trim() : ''
   } catch {
     return json({ error: 'Invalid request body' }, 400)
   }
-  if (!rawId && !name) return json({ error: 'Missing playlistId or name' }, 400)
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId)) return json({ error: 'A verified cloud playlist ID is required' }, 400)
 
   const serviceUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const serviceKey = getProtectedEnv('SUPABASE_SERVICE_ROLE_KEY')
@@ -158,17 +157,7 @@ export async function POST(request: NextRequest) {
     auth: { autoRefreshToken: false, persistSession: false },
   })
 
-  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-  const idIsUuid = UUID_RE.test(rawId)
-
-  // Resolve which cloud playlist(s) to delete, ALWAYS scoped to this user. The
-  // client may send:
-  //   • a Supabase UUID (Manage Cloud Playlists list) — match by id, or
-  //   • a LOCAL IndexedDB id that is NOT the cloud UUID (Playlists library card)
-  //     plus the playlist name — in which case we match by name instead.
-  // Matching by name is safe because it's scoped to user_id, and it's the reason
-  // deleting from the library used to silently fail (local id != cloud id, so the
-  // old `.eq('id', localId)` matched nothing and the cloud copy survived).
+  // Match the exact owned cloud ID, never a name.
   const { data: userPlaylists, error: listErr } = await admin
     .from('playlists')
     .select('id, name')
@@ -180,27 +169,29 @@ export async function POST(request: NextRequest) {
   }
 
   const targets = (userPlaylists || []).filter(
-    (p) => (idIsUuid && p.id === rawId) || (!!name && p.name === name),
+    (p) => p.id.toLowerCase() === rawId.toLowerCase(),
   )
 
   if (targets.length === 0) {
     // Nothing in the cloud matches — already deleted or never uploaded. Idempotent
     // success so the client can safely drop it from its UI.
-    console.log('[v0] playlist delete: no matching cloud playlist, treating as already deleted', { rawId, name })
+    console.log('[v0] playlist delete: no matching cloud playlist, treating as already deleted', { rawId })
     return json({ success: true, deletedObjects: 0, deletedPlaylists: 0 })
   }
 
   const r2 = createR2Client()
+  if (!r2) return json({ error: 'Audio storage is not configured. Playlist retained.' }, 503)
   let deletedObjects = 0
   let deletedPlaylists = 0
 
   for (const target of targets) {
-    // 1) Delete all audio from R2 (best-effort; don't abort DB cleanup on error).
+    // 1) Stop on storage error rather than deleting metadata after a failed cleanup.
     if (r2) {
       try {
         deletedObjects += await deletePlaylistObjects(r2, user.id, target.id)
       } catch (e) {
         console.error('[v0] playlist delete: R2 cleanup error', (e as Error)?.message)
+        return json({ error: 'Audio storage cleanup failed; playlist metadata retained for recovery.' }, 503)
       }
     }
 
